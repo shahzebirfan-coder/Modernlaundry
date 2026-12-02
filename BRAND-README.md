@@ -1543,3 +1543,37 @@ right edge overflow     → 0 (koi text cut nahi)
 **Preview:** `preview/po-thermal-preview.html` (80mm + 58mm side by side).
 
 Version: `?v=20261124.9`, sw `modern-dry-cleaners-pos-v64`.
+
+### 20.6 Expenses bug + Data-Safety (`?v=20261125.1` / sw `v65`)
+
+Client: *"expense add karte waqt typing me zyada waqt lagta hai to page expire ho raha hai / expense add nahi ho raha; kal fast entry ki to bhi record nahi hui"* + *"system proper Firebase se merge kar raha hai na? muje dar hai client ka data khayeen remove na ho jaye."*
+
+#### A) Expense entry — asal wajah aur fix
+**Wajah (code se sabit):** cloud sync har remote change par `app.go(app.current)` chala deta tha (4 jagah, 400–600ms baad).
+Cashier jab Add Expense form bhar raha hota, tab hi sync ka naya data aata aur **poora page dobara render** ho jata —
+likhi hui entry gayab. Isi liye "page expire ho raha hai" mehsoos hota tha (aur save dabane se pehle kuch bachta nahi tha).
+
+**Fix:**
+| Cheez | Ab |
+|---|---|
+| Auto refresh | `userIsBusyTyping()` — form/modal me kaam ho raha ho to refresh **nahi** hota (sirf toast "naya data aa gaya") |
+| Draft | har field ka **auto-save draft** (350ms debounce) — refresh/crash ke baad form wapas bhara milta hai + chip "🛟 Draft save ho gaya" |
+| Save | Save se pehle draft likha jata hai; **Ctrl/Cmd+Enter** = turant save (fast entry) |
+| Cancel | adhoora draft ho to confirm poochta hai (ghalti se delete na ho) |
+
+#### B) Sync integrity — "data na jaye"
+1. **Pull-fail latch:** cloud se data na aaya → **push band** (`_pullOk=false`). Pehle adhoora local data cloud ko overwrite kar sakta tha.
+   (Cloud **khaali** ho to push jaiz — naya shop bootstrap.)
+2. **Anti-wipe guard:** kisi table me local count > cloud count → us table ka data **nahi mitaya**, naya version cloud se liya.
+   `mrLaundryAntiWipe` me record. (Jaan boojh kar delete `_deleted` tombstone se jata hai — guard us par nahi lagta.)
+3. **Pending queue:** har `DB.save()` par badli hui tables `mrLaundryPendingSync` me (localStorage) — net/connect na ho to baad me khud jati hain.
+4. **Verification:** push ke baad cloud se ginti milai jati hai (expenses/orders); kam mile to header par ⚠️ + Settings me wajah. `cloudVerify()` har 60s.
+5. **Header pill** ab sach bolta hai: `Cloud par mehfooz ✓` / `N tabdeeli baqi` / `⚠️ Cloud par data kam`.
+6. **Rescue snapshots (IndexedDB):** poora DB har 2 minute me 3 copies (`db_rescue_*`) — Settings → **🛟 Rescue Copies** se wapas.
+7. **Settings → 🛡️ Data Health & Recovery:** expenses/orders/customers count, cloud connected?, Shop ID, bhejna baqi, last push/pull, verification, guard, error — sab ek jagah + "Check dobara" / "Backup abhi".
+
+**Tests:** `texpense.js` **18 ✓**, `tsyncguard.js` **13 ✓**, `thealth.js` **18 ✓**; sab 22 suites + recovery green
+(`tcloudauto`/`tinvoices` bhi — pull-latch ke baad bootstrap wapas chalu).
+**Preview:** `preview/expenses-datasafery-preview.html`.
+
+Version: `?v=20261125.1`, sw `modern-dry-cleaners-pos-v65`.
