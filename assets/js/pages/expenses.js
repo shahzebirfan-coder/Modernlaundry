@@ -600,7 +600,10 @@ function renderExpenseAddTab() {
 
   $('#expTabBody').innerHTML = `
     <div class="card" style="max-width:1100px;">
-      <div class="card-header"><h3>➕ Add Expense</h3></div>
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h3>➕ Add Expense</h3>
+        <span id="expDraftChip" style="display:none;font-size:11.5px;font-weight:800;color:#065f46;background:#d1fae5;border:1px solid #6ee7b7;padding:5px 10px;border-radius:999px;">🛟</span>
+      </div>
       <div style="padding:18px;">
         <div class="form-row cols-1">
           <div class="field">
@@ -710,13 +713,91 @@ function renderExpenseAddTab() {
   $('#nTax').oninput = recalc;
   recalc();
 
-  $('#nCancel').onclick = () => { expTab = 'list'; renderExpenses(); };
+  /* ============================================================
+     🛟 AUTO-SAVE DRAFT — client: "typing karte hue page expire ho raha hai
+     / entry add nahi ho rahi". Ab har change foran browser me mehfooz hota hai;
+     page refresh / crash / net band ho jaye to wapis aate hi field bharay milte
+     hain (ek toast ke sath "draft wapas mil gaya").
+     ============================================================ */
+  const DRAFT_KEY = 'mdc_expense_draft_v1';
+  const DRAFT_FIELDS = ['nTitle','nCategory','nSub','nFor','nContact','nLocation','nDate','nAmount','nTax','nStatus','nDue','nRecurring','nNote'];
+  let draftTimer = null, draftSavedAt = 0;
+
+  const readDraft = () => {
+    const d = {};
+    DRAFT_FIELDS.forEach(id => { const el = document.getElementById(id); if (el) d[id] = el.value; });
+    return d;
+  };
+  const draftIsEmpty = (d) => !String(d.nTitle || '').trim() && !(+d.nAmount > 0);
+  const saveDraft = () => {
+    try {
+      const d = readDraft();
+      if (draftIsEmpty(d)) { localStorage.removeItem(DRAFT_KEY); return; }
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ fields: d, at: Date.now() }));
+      draftSavedAt = Date.now();
+      const chip = document.getElementById('expDraftChip');
+      if (chip) {
+        chip.style.display = 'inline-flex';
+        chip.textContent = '🛟 Draft save ho gaya ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      }
+    } catch (e) {}
+  };
+  const queueDraft = () => { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 350); };
+  DRAFT_FIELDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.addEventListener('input', queueDraft); el.addEventListener('change', queueDraft); }
+  });
+
+  /* purana draft wapas bharo */
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      const f = (d && d.fields) || {};
+      if (!draftIsEmpty(f)) {
+        Object.keys(f).forEach(id => {
+          const el = document.getElementById(id);
+          if (el && f[id] != null && f[id] !== '' && el.value !== f[id]) el.value = f[id];
+        });
+        recalc();
+        const chip = document.getElementById('expDraftChip');
+        if (chip) {
+          chip.style.display = 'inline-flex';
+          chip.textContent = '🛟 Pichla adhoora draft wapas bhar diya (' + new Date(d.at || Date.now()).toLocaleString('en-GB') + ')';
+        }
+        toast('🛟 Adhoori entry wapas mil gayi — check kar ke Save dabayein', 'success');
+      }
+    }
+  } catch (e) {}
+
+  const clearDraft = () => { try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} };
+
+  $('#nCancel').onclick = () => {
+    if (!draftIsEmpty(readDraft())) {
+      confirmDialog('Draft delete karein? (jo likha hai woh chala jayega)', () => { clearDraft(); expTab = 'list'; renderExpenses(); });
+      return;
+    }
+    expTab = 'list'; renderExpenses();
+  };
   $('#nSave').onclick = () => {
+    /* save se PEHLE draft me likh dein — agar save ke doraan kuch ho jaye to entry zinda rahe */
+    saveDraft();
     if (saveExpenseValues(null, null)) {
+      clearDraft();
       expTab = 'list';
       renderExpenses();
     }
   };
+  /* Ctrl/Cmd + Enter = save (fast entry ke liye) */
+  const body = document.getElementById('expTabBody');
+  if (body) body.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); const b = document.getElementById('nSave'); if (b) b.click(); }
+  });
+  /* page band hone se pehle bhi draft likh do */
+  if (!window.__expDraftUnload) {
+    window.__expDraftUnload = true;
+    window.addEventListener('beforeunload', () => { try { if (!draftIsEmpty(readDraft())) localStorage.setItem('mdc_expense_draft_urgent', '1'); } catch (e) {} });
+  }
 }
 
 /* Used by both the Add tab and the modal form */

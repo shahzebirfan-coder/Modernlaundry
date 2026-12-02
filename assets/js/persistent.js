@@ -107,6 +107,69 @@ const Persistent = {
     } catch (e) {}
   },
 
+  /* ============================================================
+     🛟 RESCUE SNAPSHOT — "client ka data kabhi na jaye"
+     ============================================================
+     Poora DB (localStorage `mrLaundryDB`) IndexedDB me bhi rakh dete hain —
+     browser cache clear ho jaye, localStorage quota bhar jaye, ya koi ghalti se
+     DB reset ho jaye to bhi purana data mil jata hai (Settings → Data Recovery).
+     CRITICAL_KEYS me pehle se `mrLaundryDB` hai, magar ye extra slotted copy
+     (`db_rescue_*`) 3 dafa rakhti hai taake ek kharab copy sab kuch na le do. */
+  async rescueSnapshot() {
+    try {
+      const raw = localStorage.getItem('mrLaundryDB');
+      if (!raw || raw.length < 200) return false;
+      const stamp = new Date().toISOString();
+      await this.idbSet('db_rescue_' + stamp, raw);
+      await this.idbSet('db_rescue_latest', raw);
+      await this.idbSet('db_rescue_at', stamp);
+      /* purani copies: sirf 3 rakhne hain */
+      try {
+        const db = await this.openIDB();
+        if (db) {
+          const keys = await new Promise((res) => {
+            const tx = db.transaction(['kv'], 'readonly');
+            const rq = tx.objectStore('kv').getAllKeys();
+            rq.onsuccess = () => res(rq.result || []);
+            rq.onerror = () => res([]);
+          });
+          const old = keys.filter(k => /^db_rescue_\d/.test(k)).sort();
+          const drop = old.slice(0, Math.max(0, old.length - 3));
+          if (drop.length) {
+            const tx2 = db.transaction(['kv'], 'readwrite');
+            drop.forEach(k => { try { tx2.objectStore('kv').delete(k); } catch (e) {} });
+          }
+        }
+      } catch (e) {}
+      return true;
+    } catch (e) { console.warn('[Persistent] rescue snapshot failed', e); return false; }
+  },
+
+  /* Rescue se wapas laane ke liye (Settings → Data Recovery) */
+  async rescueList() {
+    try {
+      const db = await this.openIDB();
+      if (!db) return [];
+      const keys = await new Promise((res) => {
+        const tx = db.transaction(['kv'], 'readonly');
+        const rq = tx.objectStore('kv').getAllKeys();
+        rq.onsuccess = () => res(rq.result || []);
+        rq.onerror = () => res([]);
+      });
+      return keys.filter(k => /^db_rescue_/.test(k) && k !== 'db_rescue_latest' && k !== 'db_rescue_at');
+    } catch (e) { return []; }
+  },
+
+  async rescueRestore(key) {
+    try {
+      const raw = await this.idbGet(key || 'db_rescue_latest');
+      if (!raw) return false;
+      JSON.parse(raw);                       /* valid JSON? */
+      localStorage.setItem('mrLaundryDB', raw);
+      return true;
+    } catch (e) { return false; }
+  },
+
   /* Backup all critical localStorage keys to IndexedDB */
   async backupAll() {
     for (const key of this.CRITICAL_KEYS) {
@@ -157,6 +220,10 @@ const Persistent = {
 
   // Step 2: Request persistent storage permission
   await Persistent.requestPersistence();
+
+  // Step 2b: pehla rescue snapshot + har 2 minute me (data kabhi na jaye)
+  try { await Persistent.rescueSnapshot(); } catch (e) {}
+  setInterval(() => { Persistent.backupAll(); Persistent.rescueSnapshot(); }, 120000);
 
   // Step 3: Backup every 30 seconds (in case settings change)
   setInterval(() => Persistent.backupAll(), 30000);

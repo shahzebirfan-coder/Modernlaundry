@@ -421,6 +421,44 @@ const CLOUD = {
     if (!remote) return local;
     if (!local) return remote;
 
+    /* === 🛡️ ANTI-WIPE GUARD (client ka sab se bara dar: "data khayeen remove na ho jaye") ===
+       Agar is device par kisi table me cloud se ZYADA records hain — yaani cloud par
+       kuch ghayab hai — to us table ka data CLOUD se overwrite nahi hoga.
+       Wajah: aksar ye hota hai ke kisi PC par purana/paused sync, galat Shop ID,
+       ya adhoora push hua. Us surat me local data bachana zaroori hai.
+       (Jaan boojh kar delete kiya gaya record `_deleted` tombstone ke sath jata hai,
+       is liye qanooni delete par ye guard nahi lagta.) */
+    try {
+      const strike = {};
+      for (const tbl of Object.keys(remote)) {
+        const r = remote[tbl], l = local[tbl];
+        if (!Array.isArray(r) || !Array.isArray(l)) continue;
+        const rn = r.filter(x => x && x.id && !x._deleted).length;
+        const ln = l.filter(x => x && x.id && !x._deleted).length;
+        if (ln > rn) strike[tbl] = { local: ln, remote: rn };
+      }
+      const bad = Object.keys(strike);
+      if (bad.length) {
+        this._antiWipe = strike;
+        this._lastError = 'Guard: cloud par kam record (' + bad.map(t => t + ' ' + strike[t].remote + '/' + strike[t].local).join(', ') + ') — local data nahi mitaya';
+        console.warn('[CloudSync] ANTI-WIPE guard — local data bachaya:', JSON.stringify(strike));
+        for (const tbl of bad) {
+          const keep = new Map();
+          (local[tbl] || []).forEach(rec => { if (rec && rec.id) keep.set(rec.id, rec); });
+          (remote[tbl] || []).forEach(rec => {
+            if (!rec || !rec.id) return;
+            const ex = keep.get(rec.id);
+            if (!ex) { keep.set(rec.id, rec); return; }
+            const lTs = +new Date(ex.updatedAt || ex.createdAt || 0) || 0;
+            const rTs = +new Date(rec.updatedAt || rec.createdAt || 0) || 0;
+            if (rTs > lTs) keep.set(rec.id, rec);          /* naya version cloud se */
+          });
+          remote[tbl] = Array.from(keep.values());
+        }
+        lsSet('mrLaundryAntiWipe', JSON.stringify(strike));
+      }
+    } catch (e) { console.warn('[CloudSync] guard error', e); }
+
     /* ⚠️ SAFETY: agar cloud par abhi kuch nahi (bilkul naya / khaali seed) aur is
        device par asli record mojood hai to CLOUD ko is device ke data se replace
        karte hain — warna naya PC ka khaali data asli kaam ka data uda deta hai. */
@@ -440,15 +478,17 @@ const CLOUD = {
       if (Array.isArray(r)) {
         const byId = {};
         (l || []).forEach(rec => { if (rec && rec.id) byId[rec.id] = rec; });
+        let added = 0;
         for (const rec of r) {
           if (!rec || !rec.id) continue;
           const existing = byId[rec.id];
-          if (!existing) { byId[rec.id] = rec; continue; }
+          if (!existing) { byId[rec.id] = rec; added++; continue; }
           const lTs = +new Date(existing.updatedAt || existing.createdAt || 0) || 0;
           const rTs = +new Date(rec.updatedAt || rec.createdAt || 0) || 0;
           if (rTs >= lTs) byId[rec.id] = rec;
         }
         merged[tbl] = Object.values(byId).filter(rec => !rec._deleted);
+        if (added) this._remoteHadMore = (this._remoteHadMore || 0) + added;
       } else if (tbl === 'settings' && typeof r === 'object') {
         const lTs = +new Date((l && l._settingsUpdatedAt) || 0) || 0;
         const rTs = +new Date((r && r._settingsUpdatedAt) || 0) || 0;
@@ -503,6 +543,13 @@ const CLOUD = {
     if (this._beforeFirstPull) {
       this._pendingPush = true;
       console.log('[CloudSync] push rok diya — pehle cloud se data aane dein');
+      return;
+    }
+    /* 🛡️ Cloud se data nahi aaya (net/rules/URL) → push NAHI. Isi wajah se
+       client ka data mit sakta tha. Queue me rakh kar baad me bhejenge. */
+    if (this._pullOk === false) {
+      this._pendingPush = true;
+      _pendingAdd(['*']);
       return;
     }
     if (this._syncing) { this._pendingPush = true; return; }
@@ -607,6 +654,8 @@ const CLOUD = {
 
   /* ============== PULL & MERGE (CHUNKED) ============== */
   async pullAndMerge() {
+    this._remoteEmpty = false;
+    this._pullOk = true;
     const db = await this.init();
     const finishPull = () => {
       this._beforeFirstPull = false;      // ab push jaiz hai
@@ -615,11 +664,14 @@ const CLOUD = {
       lsSet('mrLaundryLastPullAt', String(this._lastPullAt));
       if (this._pendingPush) { this._pendingPush = false; setTimeout(() => this.push().catch(() => {}), 150); }
       if (typeof window !== 'undefined' && typeof window.updateSyncPill === 'function') window.updateSyncPill();
+      /* remote ka koi aisa record jo is device par nahi tha → pehli pull ke baad
+         bhi is device ka data kam nahi hua (anti-wipe) */
+      if (this._remoteHadMore) this._remoteHadMore = 0;
     };
 
     if (this._mode === 'rest') {
       const remote = await this._restPull();
-      if (!remote) { finishPull(); return false; }
+      if (!remote) { finishPull(); this._pullOk = true; this._remoteEmpty = true; return false; }
       const merged = this.mergeData(DB._data, remote);
       DB._data = merged;
       this._suppressPush = true;
@@ -629,7 +681,7 @@ const CLOUD = {
     }
     if (this._mode === 'rtdb') {
       const remote = await this._rtdbPull();
-      if (!remote) { finishPull(); return false; }
+      if (!remote) { finishPull(); this._pullOk = true; this._remoteEmpty = true; return false; }
       const merged = this.mergeData(DB._data, remote);
       DB._data = merged;
       this._suppressPush = true;
@@ -704,9 +756,7 @@ const CLOUD = {
           DB._data = merged;
           this._suppressPush = true;
           try { DB.save(); } finally { this._suppressPush = false; }
-          if (typeof app !== 'undefined' && app.current && document.visibilityState === 'visible') {
-            setTimeout(() => app.go(app.current), 600);
-          }
+          if (document.visibilityState === 'visible') maybeRefreshPage(600);
         } catch (e) { console.warn('[CloudSync] REST poll failed', e && e.message); }
       };
       this._restTimer = setInterval(poll, 20000);
@@ -731,9 +781,7 @@ const CLOUD = {
           this._toastDebounceTimer = setTimeout(() => {
             if (typeof toast === 'function') toast(`☁️ Synced from ${v.deviceLabel || 'another device'} (${v.updatedBy || 'user'})`, 'success');
           }, 300);
-          if (typeof app !== 'undefined' && app.current && document.visibilityState === 'visible') {
-            setTimeout(() => app.go(app.current), 400);
-          }
+          if (document.visibilityState === 'visible') maybeRefreshPage(400);
         } catch (e) { console.warn('RTDB merge failed', e); }
       };
       ref.on('value', cb);
@@ -758,9 +806,7 @@ const CLOUD = {
             toast(`☁️ Synced from ${remote.deviceLabel || 'another device'} (${remote.updatedBy || 'user'})`, 'success');
           }
         }, 300);
-        if (typeof app !== 'undefined' && app.current && document.visibilityState === 'visible') {
-          setTimeout(() => app.go(app.current), 400);
-        }
+        if (document.visibilityState === 'visible') maybeRefreshPage(400);
       } catch(e) { console.warn('Sync merge failed:', e); }
     }, err => {
       console.warn('Cloud listen error:', err);
@@ -785,7 +831,7 @@ const CLOUD = {
         await this.pullAndMerge();
         if (!this._beforeFirstPull) {
           /* pul ke baad agar page purana data dikha raha ho to refresh */
-          if (typeof app !== 'undefined' && app.current && document.visibilityState === 'visible') app.go(app.current);
+          if (document.visibilityState === 'visible') maybeRefreshPage(300);
         }
       } catch (e) { console.warn('[CloudSync] poll pull fail:', e && e.message); }
     }, every);
@@ -845,6 +891,28 @@ if (typeof window !== 'undefined') {
    phir real-time listen (ya REST polling) — aur agar network gir jaye to
    page wapas aane par khud dobara connect.
    ============================================================ */
+/* ============================================================
+   CLOUD CONNECTION STATE — UI/guard isi se poochte hain
+   ============================================================ */
+function cloudIsConnected() {
+  try {
+    if (typeof CLOUD === 'undefined') return false;
+    return !!(CLOUD.isEnabled() && CLOUD.isReady() && CLOUD._initialMergeDone && !CLOUD._beforeFirstPull);
+  } catch (e) { return false; }
+}
+function cloudStatusText() {
+  try {
+    if (typeof CLOUD === 'undefined') return 'Cloud off';
+    if (!CLOUD.getConfig()) return 'Cloud set up nahi';
+    if (!CLOUD.isEnabled()) return 'Sync paused';
+    if (CLOUD._beforeFirstPull) return 'Cloud se jurr raha hai…';
+    if (CLOUD._lastError) return 'Sync masla';
+    const n = cloudPendingCount();
+    if (n > 0) return n + ' tabdeeli cloud par baqi';
+    return 'Cloud par mehfooz';
+  } catch (e) { return 'Cloud ?'; }
+}
+
 let _cloudConnectPromise = null;
 async function ensureCloudConnected(auto) {
   if (!CLOUD.isReady()) {
@@ -863,7 +931,20 @@ async function ensureCloudConnected(auto) {
          Purana code pehle push karta tha — naye PC par login karte hi khaali seed
          cloud par chala jata tha aur doosre devices ka data gum ho jata tha. */
       stage = 'merge';
-      await CLOUD.pullAndMerge();         // 1) cloud se data (anti-wipe guard ke sath)
+      /* ⚠️ PULL FAIL = PUSH NAHI. Warna adhoora/purana local data cloud ka asli
+         data overwrite kar deta hai (data loss ki sab se bari wajah). */
+      const pullResult = await CLOUD.pullAndMerge();
+      /* false = data nahi mila. Magar "cloud bilkul KHAALI hai" bhi false deta hai —
+         us surat me is device ka data hi asal hai, is liye push jaiz hai. */
+      const pullOk = (pullResult !== false) || CLOUD._remoteEmpty === true;
+      CLOUD._pullOk = pullOk;
+      if (pullOk === false) {
+        CLOUD._lastError = 'Cloud se data nahi aaya — push rok diya (data safe)';
+        CLOUD._startPullPolling(15000);
+        CLOUD._initialMergeDone = true;
+        if (typeof window.updateSyncPill === 'function') window.updateSyncPill();
+        return true;
+      }
       stage = 'push';
       CLOUD._dirty = false;
       await CLOUD.push();                 // 2) ab is device ka data cloud par
@@ -1023,6 +1104,49 @@ async function reconnectCloudSync() {
   }
 }
 
+/* ============================================================
+   PENDING CHANGES QUEUE — "kuch bhi gum na ho" ki guarantee
+   ============================================================
+   Har DB.save() par jo tables badle, unka naam + time queue me likha jata hai
+   (localStorage me bhi, taake tab band karne par bhi yaad rahe).
+   Cloud connect hone par ya push fail hone par queue dobara bheji jati hai.
+   Net na ho to bhi entry LOCAL me mehfooz rehti hai — connect hone par khud
+   cloud par chali jati hai. */
+const PENDING_KEY = 'mrLaundryPendingSync';
+function _pendingGet() {
+  try { const v = JSON.parse(localStorage.getItem(PENDING_KEY) || '{}'); return (v && typeof v === 'object') ? v : {}; }
+  catch (e) { return {}; }
+}
+function _pendingAdd(tables) {
+  try {
+    const q = _pendingGet();
+    const now = Date.now();
+    (tables || []).forEach(t => { if (t) q[t] = now; });
+    q.__at = now;
+    localStorage.setItem(PENDING_KEY, JSON.stringify(q));
+  } catch (e) {}
+}
+function _pendingClear() {
+  try { localStorage.removeItem(PENDING_KEY); } catch (e) {}
+}
+function cloudPendingCount() {
+  try { return Object.keys(_pendingGet()).filter(k => k !== '__at').length; }
+  catch (e) { return 0; }
+}
+/* tables ka snapshot — DB.save() se pehle purana vs baad ka farq */
+function _tableSignature() {
+  try {
+    const d = (typeof DB !== 'undefined' && DB._data) ? DB._data : {};
+    const sig = {};
+    Object.keys(d).forEach(t => {
+      const v = d[t];
+      sig[t] = Array.isArray(v) ? v.length + ':' + JSON.stringify(v).length : 'o';
+    });
+    return sig;
+  } catch (e) { return {}; }
+}
+let _sigBeforeSave = null;
+
 /* ---- SAFETY NET: agar koi push fail ho jaye to data chhoota nahi ----
    (client ke case mein invoice bane the magar cloud par nahi pohnche) */
 (function cloudSafetyPush() {
@@ -1092,6 +1216,8 @@ async function reconnectCloudSync() {
 /* ============== HOOK DB OPERATIONS ============== */
 (function hookDB() {
   if (typeof DB === 'undefined') return;
+  /* shuru ka snapshot — pehla save bhi detect ho jaye */
+  try { _sigBeforeSave = _tableSignature(); } catch (e) {}
   const origInsert = DB.insert?.bind(DB);
   const origUpdate = DB.update?.bind(DB);
   const origRemove = DB.remove?.bind(DB);
@@ -1141,7 +1267,19 @@ async function reconnectCloudSync() {
   const origSave = DB.save.bind(DB);
   let pushTimer = null;
   DB.save = function() {
+    /* kaun si tables badli? (queue me likhne ke liye)
+       ⚠️ `before` = PICHLE save ke baad ka snapshot. Pehli dafa snapshot nahi hota,
+       us surat me sab tables queue me daal dete hain (data chhoota nahi). */
+    const before = _sigBeforeSave;
     origSave();
+    try {
+      const after = _tableSignature();
+      const changed = before
+        ? Object.keys(after).filter(t => after[t] !== before[t])
+        : Object.keys(after);
+      if (changed.length) _pendingAdd(changed);
+      _sigBeforeSave = after;
+    } catch (e) {}
     localStorage.setItem('mrLaundryLocalVersion', Date.now());
     if (CLOUD._suppressPush) return;
 
@@ -1163,11 +1301,116 @@ async function reconnectCloudSync() {
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => {
       CLOUD.push()
-        .then(() => { CLOUD._dirty = false; lsSet('mrLaundryDirty', '0'); })
-        .catch(e => CLOUD._markPushFailed(e));
+        .then(() => {
+          CLOUD._dirty = false; lsSet('mrLaundryDirty', '0');
+          _pendingClear();                       /* queue khaali — sab cloud par */
+          cloudVerify('save');
+        })
+        .catch(e => { CLOUD._markPushFailed(e); _pendingAdd(['*']); });
     }, 800);   /* 1.5s → 0.8s: "direct auto sync" — save karte hi cloud par */
   };
 })();
+
+/* ============================================================
+   SYNC VERIFICATION — "cloud par asal me pohncha?"
+   ============================================================
+   Client ka masla: "mere pass data sync nahi hota". Ab push ke baad hum dobara
+   cloud se ginti lete hain; agar cloud par kam record hain (URL/Shop ID ghalat,
+   security rules ki wajah se write khaali ho gayi ho) to saaf warning + queue
+   dobara bhejne ki koshish — chup chaap gum nahi hone deta. */
+let _verifyBusy = false, _verifyFail = 0;
+async function cloudVerify(why) {
+  if (_verifyBusy) return null;
+  if (typeof CLOUD === 'undefined' || !CLOUD.isEnabled() || !CLOUD.isReady()) return null;
+  if (CLOUD._beforeFirstPull) return null;
+  _verifyBusy = true;
+  try {
+    let remote = null;
+    if (CLOUD._mode === 'rtdb') remote = await CLOUD._rtdbPull();
+    else if (CLOUD._mode === 'rest') remote = await CLOUD._restPull();
+    else return null;                          /* firestore: ginti chhori (chunked) */
+    if (!remote) {
+      _verifyFail++;
+      CLOUD._lastError = 'Cloud par data nahi mila — Firebase URL ya Shop ID check karein';
+      if (typeof window.updateSyncPill === 'function') window.updateSyncPill();
+      return null;
+    }
+    const tbl = 'expenses';                    /* sab se ahem: paise ka record */
+    const rn = Array.isArray(remote[tbl]) ? remote[tbl].filter(r => r && !r._deleted).length : 0;
+    const ln = (typeof DB !== 'undefined' && Array.isArray(DB._data[tbl])) ? DB._data[tbl].filter(r => r && !r._deleted).length : 0;
+    const rOrders = Array.isArray(remote.orders) ? remote.orders.filter(r => r && !r._deleted).length : 0;
+    const lOrders = (typeof DB !== 'undefined' && Array.isArray(DB._data.orders)) ? DB._data.orders.filter(r => r && !r._deleted).length : 0;
+
+    if (rn < ln || rOrders < lOrders) {
+      _verifyFail++;
+      CLOUD._lastError = 'Verification: cloud par ' + (ln - rn) + ' expense / ' + (lOrders - rOrders) + ' order kam hain';
+      console.warn('[CloudSync] verification mismatch — expenses local', ln, 'remote', rn, '| orders local', lOrders, 'remote', rOrders);
+      _pendingAdd(['expenses', 'orders']);
+      lsSet('mrLaundryVerifyWarn', '1');
+    } else {
+      _verifyFail = 0;
+      CLOUD._lastError = null;
+      lsSet('mrLaundryVerifyWarn', '0');
+      lsSet('mrLaundryLastVerifyAt', new Date().toISOString());
+    }
+    if (typeof window.updateSyncPill === 'function') window.updateSyncPill();
+    return { ok: _verifyFail === 0, local: ln, remote: rn };
+  } catch (e) {
+    console.warn('[CloudSync] verify fail', e && e.message);
+    return null;
+  } finally { _verifyBusy = false; }
+}
+window.cloudVerify = cloudVerify;
+window.cloudIsConnected = cloudIsConnected;
+window.cloudStatusText = cloudStatusText;
+window.cloudPendingCount = cloudPendingCount;
+
+/* Har 60s (aur save ke baad) ginti ka milaan — page par koi asar nahi, sirf check */
+if (typeof window !== 'undefined') {
+  setInterval(() => { try { cloudVerify('timer'); } catch (e) {} }, 60000);
+}
+
+/* ============================================================
+   SAFE PAGE REFRESH — client ka masla #1
+   ============================================================
+   Pehle cloud se naya data aate hi `app.go(app.current)` chalta tha — chahe
+   cashier Add Expense form bhar raha ho. Form khaali ho jata tha (typing waste),
+   is liye "entry add nahi ho rahi / page expire ho raha hai" mehsoos hota tha.
+   Ab: agar user kisi form/modal me kaam kar raha hai to page refresh ROK dete
+   hain — sirf ek chhota toast. Data background me merge ho chuka hota hai. */
+function userIsBusyTyping() {
+  try {
+    if (typeof document === 'undefined') return false;
+    /* koi modal khula hai? (Add Expense modal, booking, payment...) */
+    const modals = Array.from(document.querySelectorAll('.modal, #modal-root > *'))
+      .filter(el => el && el.offsetParent !== null && el.getBoundingClientRect().height > 40);
+    if (modals.length) return true;
+    /* Add Expense tab khula hai aur kuch likha hua hai? */
+    const t = document.getElementById('nTitle');
+    const a = document.getElementById('nAmount');
+    if (t && a && (String(t.value || '').trim() || +a.value > 0)) return true;
+    if (localStorage.getItem('mdc_expense_draft_v1')) return true;
+    /* kisi bhi text field par focus? */
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.type !== 'checkbox') return true;
+    return false;
+  } catch (e) { return false; }
+}
+let _softRefreshShown = 0;
+function maybeRefreshPage(delay) {
+  setTimeout(() => {
+    if (typeof app === 'undefined' || !app.current) return;
+    if (userIsBusyTyping()) {
+      if (Date.now() - _softRefreshShown > 20000) {
+        _softRefreshShown = Date.now();
+        if (typeof toast === 'function') toast('☁️ Naya data aa gaya — ye form save karte hi dikhega', 'success');
+      }
+      return;
+    }
+    app.go(app.current);
+  }, delay || 500);
+}
+window.maybeRefreshPage = maybeRefreshPage;
 
 /* ============== UI ============== */
 function openCloudSyncManager(opts) {

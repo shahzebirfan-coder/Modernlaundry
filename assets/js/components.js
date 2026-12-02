@@ -214,7 +214,19 @@ function bindLayout() {
       error:      ['⚠️', '#ef4444', 'Sync masla'],
       off:        ['⛔', '#94a3b8', 'Sync band']
     };
-    const [icon, color, text] = map[st.state] || map.ok;
+    let [icon, color, text] = map[st.state] || map.ok;
+    /* === ASAL HAQEEQAT (client: "data sync nahi hota") ===
+       Sirf "Sync ON" likhna kaafi nahi — cloud par data ASAL me pohncha ya nahi,
+       aur kitni tabdeeli baqi hai, ye bhi dikhna chahiye. */
+    try {
+      const n = (typeof cloudPendingCount === 'function') ? cloudPendingCount() : 0;
+      const warn = localStorage.getItem('mrLaundryVerifyWarn') === '1';
+      if (warn) { icon = '⚠️'; color = '#ef4444'; text = 'Cloud par data kam — check karein'; }
+      else if (n > 0 && st.state !== 'off') { icon = '⏳'; color = '#f59e0b'; text = n + ' tabdeeli baqi'; }
+      else if (st.state === 'ok' && typeof cloudIsConnected === 'function' && cloudIsConnected()) {
+        text = (CLOUD._lastPushAt && Date.now() - CLOUD._lastPushAt < 10000) ? 'Cloud par mehfooz ✓' : 'Cloud par mehfooz';
+      }
+    } catch (e) {}
     if (ic) ic.textContent = icon;
     if (tx) tx.textContent = st.text || text;
     btn.style.color = color;
@@ -240,7 +252,9 @@ function bindLayout() {
         <div><b>Shop ID:</b> ${escapeHtml((CLOUD && CLOUD.getShopId && CLOUD.getShopId()) || '—')}</div>
         <div><b>Aakhri baar cloud se aaya:</b> ${lastPull}</div>
         <div><b>Aakhri baar cloud par gaya:</b> ${lastPush}</div>
-        <div><b>Bhejna baqi:</b> ${pending}</div>
+        <div><b>Bhejna baqi:</b> ${pending}${(typeof cloudPendingCount === 'function' && cloudPendingCount() > 0) ? ` (${cloudPendingCount()} tables)` : ''}</div>
+        <div><b>Aakhri verification:</b> ${escapeHtml(localStorage.getItem('mrLaundryLastVerifyAt') ? new Date(localStorage.getItem('mrLaundryLastVerifyAt')).toLocaleTimeString() : '—')}</div>
+        ${localStorage.getItem('mrLaundryAntiWipe') ? `<div style="color:#b45309;"><b>Guard:</b> cloud par kam record tha — is device ka data bachaya gaya (${escapeHtml(localStorage.getItem('mrLaundryAntiWipe'))})</div>` : ''}
         ${(CLOUD && CLOUD._lastError) ? `<div style="color:#ef4444;"><b>Error:</b> ${escapeHtml(CLOUD._lastError)}</div>` : ''}
       </div>
       <div class="modal-footer" style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;">
@@ -256,6 +270,7 @@ function bindLayout() {
         await CLOUD.init();
         await CLOUD.pullAndMerge();
         await CLOUD.push();
+        if (typeof cloudVerify === 'function') await cloudVerify('manual');
         await CLOUD.listen();
         if (typeof toast === 'function') toast('✅ Sync mukammal — data cloud par mehfooz', 'success');
         closeModal();

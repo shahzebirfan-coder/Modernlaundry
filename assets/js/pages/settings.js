@@ -369,6 +369,31 @@ function renderSettings() {
             <button class="btn btn-danger" id="resetBtn">⚠️ Reset All Data</button>
           </div>
         </div>
+
+        <!-- ============================================================
+             🛡️ DATA HEALTH & RECOVERY
+             Client ka masla: "muje dar rehta hai client ka data khayeen remove na ho jaye".
+             Yahan saaf dikhta hai: cloud par data pohncha ya nahi, kitni tabdeeli baqi
+             hai, aur agar kabhi kuch gadbad ho jaye to purana data wapas laane ka rasta.
+             ============================================================ -->
+        <div class="card" style="margin-bottom:20px;border:2px solid #bfdbfe;">
+          <div class="card-header"><h3>🛡️ Data Health &amp; Recovery</h3></div>
+          <div style="padding:16px;">
+            <div id="dataHealthBox" style="background:var(--surface-alt);border-radius:10px;padding:14px;font-size:12.5px;line-height:1.9;">
+              Check ho raha hai…
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+              <button class="btn btn-primary btn-sm" id="healthRefreshBtn">🔄 Check Dobara</button>
+              <button class="btn btn-success btn-sm" id="healthBackupNow">📥 Backup Abhi</button>
+              <button class="btn btn-secondary btn-sm" id="rescueListBtn">🛟 Rescue Copies</button>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-soft);margin-top:10px;line-height:1.6;">
+              • Har save <b>local</b> me foran mehfooz hota hai, phir cloud par jata hai.<br>
+              • Net band ho to tabdeeli <b>queue</b> me rehti hai aur connect hone par khud chali jati hai.<br>
+              • Cloud par data <b>kam</b> mile to software local data mitata <b>nahi</b> (guard).
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -626,6 +651,66 @@ function renderSettings() {
       });
     };
     reader.readAsText(file);
+  };
+
+  /* ---------- Data Health & Recovery ---------- */
+  const paintHealth = async () => {
+    const box = $('#dataHealthBox');
+    if (!box) return;
+    const rows = [];
+    const cloudOn = (typeof cloudIsConnected === 'function') ? cloudIsConnected() : false;
+    const pending = (typeof cloudPendingCount === 'function') ? cloudPendingCount() : 0;
+    const pendingTables = (() => { try { return Object.keys(JSON.parse(localStorage.getItem('mrLaundryPendingSync') || '{}')).filter(k => k !== '__at'); } catch (e) { return []; } })();
+    const lastPush = CLOUD && CLOUD._lastPushAt ? new Date(CLOUD._lastPushAt).toLocaleString() : '—';
+    const lastPull = CLOUD && CLOUD._lastPullAt ? new Date(CLOUD._lastPullAt).toLocaleString() : '—';
+    const verifyAt = localStorage.getItem('mrLaundryLastVerifyAt');
+    const warn = localStorage.getItem('mrLaundryVerifyWarn') === '1';
+    const guard = localStorage.getItem('mrLaundryAntiWipe');
+    const expCount = DB.all('expenses').length;
+
+    rows.push(`<div><b>Expenses locally:</b> ${expCount} &nbsp;•&nbsp; <b>Orders:</b> ${DB.all('orders').length} &nbsp;•&nbsp; <b>Customers:</b> ${DB.all('customers').length}</div>`);
+    rows.push(`<div><b>Cloud:</b> ${cloudOn ? '<span style="color:#059669;font-weight:800;">✅ connected</span>' : '<span style="color:#b45309;font-weight:800;">⏸️ connect nahi</span>'} ${CLOUD && CLOUD.getShopId ? '• Shop ID: <b>' + escapeHtml(CLOUD.getShopId()) + '</b>' : ''}</div>`);
+    rows.push(`<div><b>Bhejna baqi:</b> ${pending ? `<span style="color:#b45309;font-weight:800;">${pending} tables (${escapeHtml(pendingTables.join(', ').slice(0, 60))})</span>` : '<span style="color:#059669;font-weight:800;">kuch nahi — sab cloud par</span>'}</div>`);
+    rows.push(`<div><b>Aakhri cloud→local:</b> ${lastPull} &nbsp;•&nbsp; <b>local→cloud:</b> ${lastPush}</div>`);
+    rows.push(`<div><b>Verification:</b> ${verifyAt ? new Date(verifyAt).toLocaleString() + (warn ? ' <span style="color:#dc2626;font-weight:800;">⚠️ mismatch</span>' : ' ✅ theek') : 'abhi nahi hui'}</div>`);
+    if (guard) rows.push(`<div style="color:#b45309;"><b>Guard:</b> cloud par kam record tha, is device ka data bachaya gaya — <code>${escapeHtml(String(guard).slice(0, 120))}</code></div>`);
+    if (CLOUD && CLOUD._lastError) rows.push(`<div style="color:#dc2626;"><b>Error:</b> ${escapeHtml(CLOUD._lastError)}</div>`);
+    box.innerHTML = rows.join('');
+  };
+  paintHealth();
+  if ($('#healthRefreshBtn')) $('#healthRefreshBtn').onclick = async () => {
+    toast('Check ho raha hai…');
+    try {
+      if (typeof CLOUD !== 'undefined' && CLOUD.isEnabled()) {
+        await CLOUD.pullAndMerge();
+        await CLOUD.push();
+        if (typeof cloudVerify === 'function') await cloudVerify('manual');
+      }
+    } catch (e) { toast('Check fail: ' + e.message, 'error'); }
+    paintHealth();
+    toast('✅ Check mukammal', 'success');
+  };
+  if ($('#healthBackupNow')) $('#healthBackupNow').onclick = () => { doBackup(); try { Persistent.rescueSnapshot(); } catch (e) {} };
+  if ($('#rescueListBtn')) $('#rescueListBtn').onclick = async () => {
+    let keys = [];
+    try { keys = (typeof Persistent !== 'undefined' && Persistent.rescueList) ? await Persistent.rescueList() : []; } catch (e) {}
+    const list = keys.length
+      ? keys.map(k => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);">
+          <span style="font-size:12.5px;font-weight:700;">📦 ${escapeHtml(k.replace('db_rescue_', ''))}</span>
+          <button class="btn btn-secondary btn-sm" data-rescue="${escapeHtml(k)}">↩️ Wapas laayein</button>
+        </div>`).join('')
+      : '<div class="empty" style="padding:14px;">Koi rescue copy nahi mili (abhi tak snapshot nahi bana)</div>';
+    openModal(`
+      <h3>🛟 Rescue Copies</h3>
+      <p class="sub">Browser ke andar IndexedDB me rakhi gayi copies. Agar kabhi data ghalat lage to yahan se purani copy wapas laayein.</p>
+      <div style="max-height:300px;overflow:auto;">${list}</div>
+      <div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal()">Close</button></div>
+    `);
+    document.querySelectorAll('[data-rescue]').forEach(b => b.onclick = async () => {
+      const ok2 = await Persistent.rescueRestore(b.dataset.rescue);
+      if (ok2) { toast('✅ Purani copy wapas lag gayi — reload ho raha hai', 'success'); setTimeout(() => location.reload(), 900); }
+      else toast('Ye copy kharab hai', 'error');
+    });
   };
 
   $('#resetBtn').onclick = () => {
