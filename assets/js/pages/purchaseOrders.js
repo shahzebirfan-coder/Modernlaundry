@@ -445,20 +445,34 @@ function openWeeklyInvoiceDialog() {
   const weekAgo = new Date(); weekAgo.setDate(weekAgo.getDate()-6);
 
   openModal(`
-    <h3>🧾 Generate Weekly Vendor Invoice</h3>
-    <p class="sub">Pick a vendor and date range to generate a consolidated invoice.</p>
-    <div class="form-row">
+    <h3>🧾 Vendor Invoice (thermal print)</h3>
+    <p class="sub">Vendor chunein aur date range — daily / weekly / 15 din / mahina / custom. Jo bhi range, thermal slip par poora detail chala jayega.</p>
+    <div class="form-row cols-1">
       <div class="field">
         <label>Vendor *</label>
         <select id="wiVen">${vendors.map(v=>`<option value="${v.id}">🏭 ${escapeHtml(v.name)}</option>`).join('')}</select>
       </div>
+    </div>
+    <div class="form-row">
       <div class="field">
-        <label>Preset</label>
+        <label>Kis qism ki invoice?</label>
         <select id="wiPreset">
-          <option value="week">Last 7 days</option>
-          <option value="thisweek">This week (Mon-today)</option>
-          <option value="month">This month</option>
-          <option value="custom">Custom</option>
+          <option value="week">📅 Aakhri 7 din (weekly)</option>
+          <option value="thisweek">📅 Is hafte (Mon–aaj)</option>
+          <option value="lastweek">📅 Pichla hafta (Mon–Sun)</option>
+          <option value="d15">🗓️ Aakhri 15 din</option>
+          <option value="d30">🗓️ Aakhri 30 din</option>
+          <option value="month">📆 Is mahine ka</option>
+          <option value="lastmonth">📆 Pichla mahina</option>
+          <option value="today">📌 Sirf aaj ka</option>
+          <option value="custom">✏️ Custom tareekh</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Vendor ko dikhana hai?</label>
+        <select id="wiShowDue">
+          <option value="1">Haan — due/outstanding bhi (default)</option>
+          <option value="0">Nahi — sirf items ka total</option>
         </select>
       </div>
     </div>
@@ -466,63 +480,99 @@ function openWeeklyInvoiceDialog() {
       <div class="field"><label>From</label><input type="date" id="wiFrom" value="${isoDay(weekAgo)}"/></div>
       <div class="field"><label>To</label><input type="date" id="wiTo" value="${isoDay(today)}"/></div>
     </div>
+    <div id="wiCount" style="background:var(--surface-alt);border-radius:10px;padding:10px 12px;font-size:12.5px;font-weight:700;color:#0b3f80;margin-bottom:4px;">…</div>
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-primary" id="genBtn">🧾 Generate Invoice</button>
+      <button class="btn btn-primary" id="genBtn">🧾 Invoice banayein</button>
     </div>
   `, { onOpen(m){
-    $('#wiPreset', m).onchange = e => {
-      const t = new Date();
-      if (e.target.value === 'week') {
-        const d = new Date(); d.setDate(d.getDate()-6);
-        $('#wiFrom', m).value = isoDay(d); $('#wiTo', m).value = isoDay(t);
-      } else if (e.target.value === 'thisweek') {
-        const d = new Date(); const day = d.getDay(); const diff = day === 0 ? 6 : day-1;
-        d.setDate(d.getDate()-diff);
-        $('#wiFrom', m).value = isoDay(d); $('#wiTo', m).value = isoDay(t);
-      } else if (e.target.value === 'month') {
-        $('#wiFrom', m).value = isoDay(new Date(t.getFullYear(),t.getMonth(),1));
-        $('#wiTo', m).value = isoDay(t);
+    const setRange = (from, to) => {
+      const f = $('#wiFrom', m), t = $('#wiTo', m);
+      if (f) f.value = from;
+      if (t) t.value = to;
+      countPreview();
+    };
+    /* kitne PO / kitne pieces is range me — generate se pehle hi pata chal jaye */
+    const countPreview = () => {
+      const el = $('#wiCount', m); if (!el) return;
+      const vid = $('#wiVen', m).value;
+      const from = $('#wiFrom', m).value, to = $('#wiTo', m).value;
+      const list = DB.all('purchaseOrders').filter(p => p.vendorId === vid && p.date >= from && p.date <= to);
+      if (!list.length) { el.style.color = '#b45309'; el.textContent = '⚠️ Is range me koi purchase order nahi mila — tareekh badlein.'; return; }
+      const pcs = list.reduce((n, p) => n + (p.items || []).reduce((a, i) => a + (+i.qty || 0), 0), 0);
+      const total = list.reduce((n, p) => n + (+p.total || 0), 0);
+      const due = list.reduce((n, p) => n + (+p.due || 0), 0);
+      el.style.color = '#0b3f80';
+      el.innerHTML = `✅ ${list.length} PO • ${pcs} pcs • Total ${fmtMoney(total)}${due > 0 ? ` • Due <span style="color:#b91c1c;">${fmtMoney(due)}</span>` : ''}`;
+    };
+
+    const applyPreset = (val) => {
+      const t = new Date(); const y = t.getFullYear(), mo = t.getMonth();
+      const iso = (d) => isoDay(d);
+      const mon = (d) => { const x = new Date(d); const day = x.getDay(); x.setDate(x.getDate() - (day === 0 ? 6 : day - 1)); return x; };
+      switch (val) {
+        case 'today':     setRange(iso(t), iso(t)); break;
+        case 'week':      { const d = new Date(); d.setDate(d.getDate() - 6); setRange(iso(d), iso(t)); break; }
+        case 'thisweek':  setRange(iso(mon(t)), iso(t)); break;
+        case 'lastweek':  { const s = mon(t); const e = new Date(s); e.setDate(e.getDate() - 1); const st = new Date(e); st.setDate(st.getDate() - 6); setRange(iso(st), iso(e)); break; }
+        case 'd15':       { const d = new Date(); d.setDate(d.getDate() - 14); setRange(iso(d), iso(t)); break; }
+        case 'd30':       { const d = new Date(); d.setDate(d.getDate() - 29); setRange(iso(d), iso(t)); break; }
+        case 'month':     setRange(iso(new Date(y, mo, 1)), iso(t)); break;
+        case 'lastmonth': setRange(iso(new Date(y, mo - 1, 1)), iso(new Date(y, mo, 0))); break;
+        default: break;   /* custom — user khud tareekh chunay */
       }
     };
+
+    $('#wiPreset', m).onchange = e => applyPreset(e.target.value);
+    $('#wiVen', m).onchange = countPreview;
+    ['#wiFrom', '#wiTo'].forEach(sel => { const el = $(sel, m); if (el) el.onchange = countPreview; });
+    countPreview();
+
     $('#genBtn', m).onclick = () => {
       const vendorId = $('#wiVen', m).value;
       const from = $('#wiFrom', m).value, to = $('#wiTo', m).value;
+      if (!from || !to) { toast('Tareekh chunein', 'error'); return; }
+      if (from > to) { toast('"From" tareekh "To" se bari nahi ho sakti', 'error'); return; }
+      const showDue = $('#wiShowDue', m).value === '1';
       closeModal();
-      showWeeklyInvoice(vendorId, from, to);
+      showWeeklyInvoice(vendorId, from, to, { showDue });
     };
   }});
 }
 
-function showWeeklyInvoice(vendorId, from, to) {
-  const v = DB.get('vendors', vendorId);
+function showWeeklyInvoice(vendorId, from, to, opts) {
+  opts = opts || {};
+  const v = DB.get('vendors', vendorId) || { name: '-' };
   const s = DB.settings();
   const esc = (x) => (typeof escapeHtml === 'function' ? escapeHtml(x == null ? '' : x) : String(x == null ? '' : x));
   const money = (x) => 'Rs. ' + (Math.round(+x || 0)).toLocaleString('en-PK');
+  const showDue = opts.showDue !== false;
 
   const pos = DB.all('purchaseOrders')
     .filter(p => p.vendorId === vendorId && p.date >= from && p.date <= to)
     .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
 
-  if (!pos.length) { toast('No purchase orders in this date range', 'warning'); return; }
+  if (!pos.length) { toast('Is range me koi purchase order nahi', 'warning'); return; }
 
-  /* item-wise summary (same naam + rate ek line me) */
+  /* ===== item-wise summary (naam + rate ek line me) ===== */
   const itemSummary = {};
-  let grandTotal = 0, grandPaid = 0;
+  let grandTotal = 0, grandPaid = 0, grandPcs = 0;
   pos.forEach(p => {
     grandTotal += (+p.total || 0);
     grandPaid += (+p.paid || 0);
     (p.items || []).forEach(it => {
+      const q = (+it.qty || 0);
+      grandPcs += q;
       const k = it.name + '|' + it.rate;
       if (!itemSummary[k]) itemSummary[k] = { name: it.name, rate: it.rate, qty: 0, total: 0 };
-      itemSummary[k].qty += (+it.qty || 0);
-      itemSummary[k].total += (+it.qty || 0) * (+it.rate || 0);
+      itemSummary[k].qty += q;
+      itemSummary[k].total += q * (+it.rate || 0);
     });
   });
   const grandDue = grandTotal - grandPaid;
+  const items = Object.values(itemSummary).sort((a, b) => b.total - a.total);
 
-  /* Thermal ke liye 4 columns: ITEM | QTY | RATE | AMOUNT */
-  const summaryHtml = Object.values(itemSummary).map((x, i) => `
+  const summaryHtml = items.map((x, i) => `
     <tr>
       <td class="po-it">${i + 1}. ${esc(x.name)}</td>
       <td class="po-qty">${x.qty}</td>
@@ -530,24 +580,36 @@ function showWeeklyInvoice(vendorId, from, to) {
       <td class="po-amt">${money(x.total)}</td>
     </tr>`).join('');
 
-  /* PO list — thermal par 6 columns namumkin the; ab 3: PO+date | qty | total */
+  /* ===== PO-wise list (thermal: PO/date | pcs | total | due) ===== */
   const poListHtml = pos.map(p => {
     const q = (p.items || []).reduce((n, i) => n + (+i.qty || 0), 0);
+    const d = (+p.due || 0);
     return `<tr>
-      <td class="po-it"><b>${esc(p.poNo)}</b><br><span class="po-sub">${esc(p.date)}</span></td>
+      <td class="po-it"><b>${esc(p.poNo)}</b> <span class="po-sub">${esc(String(p.date || '').slice(5))}</span></td>
       <td class="po-qty">${q}</td>
       <td class="po-amt">${money(p.total)}</td>
+      ${showDue ? `<td class="po-amt po-due-col">${d > 0 ? money(d) : '—'}</td>` : ''}
     </tr>`;
   }).join('');
 
+  /* range ka label — "01 Nov – 15 Nov 2026" */
+  const nice = (d) => {
+    try { const x = new Date(d + 'T00:00:00'); return x.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }); }
+    catch (e) { return d; }
+  };
+  const yFrom = String(from).slice(0, 4), yTo = String(to).slice(0, 4);
+  const years = yFrom === yTo ? yTo : (yFrom + '–' + yTo);
+  const rangeLabel = `${nice(from)} – ${nice(to)} ${years}`;
+  const days = Math.max(1, Math.round((new Date(to) - new Date(from)) / 86400000) + 1);
+
   const slipHtml = `
-  <div class="po-slip doc-sheet">
+  <div class="po-slip doc-sheet${String(s.invoicePaper || '') === '58' ? ' po-58' : ''}">
     ${s.logoImage ? `<div class="po-logo"><img src="${s.logoImage}" alt=""/></div>` : (s.logo ? `<div class="po-logo po-logo-emoji">${s.logo}</div>` : '')}
     <div class="po-shop">${esc(s.shopName || 'MODERN DRY CLEANERS')}</div>
     <div class="po-shop-meta">${esc(s.address || '')}${s.phone ? ' • ' + esc(s.phone) : ''}</div>
     <div class="po-rule"></div>
     <div class="po-title">VENDOR INVOICE</div>
-    <div class="po-subtitle">Weekly Summary</div>
+    <div class="po-subtitle">${esc(rangeLabel)} • ${days} din</div>
     <div class="po-rule"></div>
 
     <table class="po-kv">
@@ -555,23 +617,33 @@ function showWeeklyInvoice(vendorId, from, to) {
       ${v.contactPerson ? `<tr><td class="po-kv-l">Contact</td><td class="po-kv-v">${esc(v.contactPerson)}</td></tr>` : ''}
       ${v.phone ? `<tr><td class="po-kv-l">Phone</td><td class="po-kv-v">${esc(v.phone)}</td></tr>` : ''}
       <tr><td class="po-kv-l">Period</td><td class="po-kv-v">${esc(from)} → ${esc(to)}</td></tr>
-      <tr><td class="po-kv-l">POs</td><td class="po-kv-v">${pos.length}</td></tr>
+      <tr><td class="po-kv-l">POs</td><td class="po-kv-v">${pos.length} • ${grandPcs} pcs</td></tr>
       <tr><td class="po-kv-l">Printed</td><td class="po-kv-v">${esc(isoDay())}</td></tr>
     </table>
     <div class="po-rule"></div>
 
-    <div class="po-sec">ITEM SUMMARY</div>
+    <div class="po-sec">ITEM SUMMARY (${items.length})</div>
     <table class="po-items">
       <thead><tr>
         <th class="po-it">ITEM</th><th class="po-qty">QTY</th><th class="po-rate">RATE</th><th class="po-amt">AMOUNT</th>
       </tr></thead>
       <tbody>${summaryHtml}</tbody>
+      <tfoot>
+        <tr class="po-sumrow">
+          <td class="po-it">TOTAL</td>
+          <td class="po-qty">${grandPcs}</td>
+          <td class="po-rate"></td>
+          <td class="po-amt">${money(items.reduce((n, x) => n + x.total, 0))}</td>
+        </tr>
+      </tfoot>
     </table>
     <div class="po-rule"></div>
 
     <div class="po-sec">PURCHASE ORDERS (${pos.length})</div>
-    <table class="po-items po-polist">
-      <thead><tr><th class="po-it">PO / DATE</th><th class="po-qty">QTY</th><th class="po-amt">TOTAL</th></tr></thead>
+    <table class="po-items po-polist${showDue ? ' po-4col' : ''}">
+      <thead><tr>
+        <th class="po-it">PO / DATE</th><th class="po-qty">PCS</th><th class="po-amt">TOTAL</th>${showDue ? '<th class="po-amt">DUE</th>' : ''}
+      </tr></thead>
       <tbody>${poListHtml}</tbody>
     </table>
     <div class="po-rule"></div>
@@ -579,18 +651,19 @@ function showWeeklyInvoice(vendorId, from, to) {
     <table class="po-kv po-totals">
       <tr class="po-grand"><td class="po-kv-l">GRAND TOTAL</td><td class="po-kv-v">${money(grandTotal)}</td></tr>
       <tr><td class="po-kv-l">Paid</td><td class="po-kv-v">${money(grandPaid)}</td></tr>
-      <tr class="${grandDue > 0 ? 'po-due' : ''}"><td class="po-kv-l">OUTSTANDING</td><td class="po-kv-v">${money(grandDue)}</td></tr>
+      ${showDue ? `<tr class="${grandDue > 0 ? 'po-due' : ''}"><td class="po-kv-l">OUTSTANDING</td><td class="po-kv-v">${money(grandDue)}</td></tr>` : ''}
+      <tr><td class="po-kv-l">Total Pieces</td><td class="po-kv-v">${grandPcs}</td></tr>
     </table>
 
     <div class="po-rule"></div>
     <div class="po-sign"><span>Vendor Signature</span><span>Authorized</span></div>
-    <div class="po-foot">${esc(s.shopName || '')} • Generated ${esc(new Date().toLocaleDateString('en-GB'))}</div>
+    <div class="po-foot">${esc(s.shopName || '')} • ${esc(rangeLabel)} • Generated ${esc(new Date().toLocaleDateString('en-GB'))}</div>
     <div class="po-cut">- - - - - - - - - - - - - - -</div>
   </div>`;
 
   openModal(`
     <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;flex-wrap:wrap;">
-      <h3 style="margin:0;">🧾 Weekly Invoice — ${esc(v.name)}</h3>
+      <h3 style="margin:0;">🧾 Vendor Invoice — ${esc(v.name)}</h3>
       <div style="display:flex;gap:8px;">
         <button class="btn btn-secondary btn-sm" id="poWeekPrintBtn">🖨️ Print (Thermal)</button>
         <button class="btn btn-ghost btn-sm" onclick="closeModal()">Close</button>
@@ -600,13 +673,13 @@ function showWeeklyInvoice(vendorId, from, to) {
       ${slipHtml}
     </div>
     <div class="no-print" style="font-size:11.5px;color:#475569;margin:8px 0 0;text-align:center;font-weight:600;">
-      Roll: ${escapeHtml(String(DB.settings().invoicePaper || '80'))}mm thermal • Slip ki chaurai Settings → Print se aati hai (58mm chunain to slip khud patli ho jati hai)
+      ${esc(rangeLabel)} • ${pos.length} PO • ${grandPcs} pcs • Roll: ${esc(String(s.invoicePaper || '80'))}mm thermal
     </div>
   `, { large: true, onOpen(m) {
       const btn = m.querySelector('#poWeekPrintBtn');
       if (btn) btn.onclick = () => {
         if (typeof printElement === 'function')
-          printElement(m.querySelector('.po-slip'), { title: 'Vendor Invoice ' + v.name, docSheet: true });
+          printElement(m.querySelector('.po-slip'), { title: 'Vendor Invoice ' + v.name + ' ' + rangeLabel, docSheet: true });
       };
   }});
 }

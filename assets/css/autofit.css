@@ -1,0 +1,225 @@
+/* ============================================================
+   AUTOFIT.CSS — "ju screen size ho, usi mein fit ho jaye"
+   ============================================================
+   Client: "website ko auto screen adjust wala kuch karo — taake jo screen size
+   ho us mein fit ho jaye. Laptop par browser zoom in/out ho to bhi adjust ho.
+   Customer mobile ya tablet par khole to us ki screen ke hisaab se fit ho."
+
+   Ye file har screen par kaam karti hai:
+   • Laptop / desktop  (1024–1920)  — sidebar + POS + tables
+   • Bara monitor / TV (1920+)      — content center, na chhota na phaila hua
+   • Browser zoom 80% – 175%        — @media (max-width) zoom ke saath chalti hain,
+                                      is liye zoom karne par khud sahi breakpoint chunta hai
+   • Tablet            (600–1024)   — icon sidebar, 1–2 columns
+   • Mobile            (320–600)    — slide-out menu, card-style tables, 16px inputs
+                                      (16px se kam na ho warna iOS Safari khud zoom kar deta hai)
+
+   Rules:
+   1. Kuch bhi screen se bahar nahi jata (koi horizontal scroll nahi).
+   2. Har jagah clamp()/min()/max() — text aur spacing screen ke saath barhte ghatte hain.
+   3. Table badi ho to card ban jati hai (mobile) warna andar scroll.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   0) SAFETY — koi cheez page ko chaura na kare
+   ------------------------------------------------------------ */
+html {
+  -webkit-text-size-adjust: 100%;      /* iOS landscape par text na phool jaye */
+  text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+html, body { max-width: 100%; overflow-x: hidden; }
+img, video, canvas, svg, iframe { max-width: 100%; height: auto; }
+/* lamba word / URL / invoice note kisi bhi box ko na tore */
+.page, .card, .modal, .pos-layout, .topbar, .tbl td, .tbl th,
+.form-row, .field, .stat-card, .exp-head { min-width: 0; }
+.page h1, .page h2, .page h3, .page p, .page span, .page div { overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------
+   1) FLUID TOKENS — spacing/typography screen ke saath
+   ------------------------------------------------------------ */
+:root {
+  --af-pad: clamp(10px, 1.4vw, 24px);      /* page padding */
+  --af-gap: clamp(10px, 1.1vw, 20px);      /* grids ka gap */
+  --af-radius: clamp(10px, 1vw, 16px);
+  --af-fs-title: clamp(18px, 1.55vw + 8px, 26px);
+  --af-fs-sub: clamp(11.5px, 0.5vw + 9px, 14px);
+  --af-fs-body: clamp(12.5px, 0.35vw + 10px, 14.5px);
+  --sidebar-w: clamp(212px, 17vw, 288px);
+}
+
+.page { padding: var(--af-pad); }
+.page-title { font-size: var(--af-fs-title); line-height: 1.2; }
+.page-sub { font-size: var(--af-fs-sub); margin-bottom: clamp(10px, 1.2vw, 20px); }
+.form-row { gap: clamp(10px, 1vw, 14px); }
+.grid-stats { gap: var(--af-gap); }
+.card { border-radius: var(--af-radius); }
+
+/* stats cards: har screen par apne aap columns (baqi sheets ke !important ko bhi harao) */
+.grid-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--af-gap);
+  margin-bottom: clamp(12px, 1.4vw, 24px);
+}
+.stat-card { padding: clamp(12px, 1vw, 18px); gap: clamp(8px, 0.8vw, 14px); min-width: 0; }
+.stat-card .val { font-size: clamp(16px, 1vw + 8px, 24px); overflow-wrap: anywhere; }
+.stat-card .sub { font-size: clamp(10.5px, 0.35vw + 8px, 12px); }
+
+/* ------------------------------------------------------------
+   2) TOPBAR — har chaurai par ek line me, cheezein ghayab na hon
+   ------------------------------------------------------------ */
+.topbar { padding: 0 clamp(10px, 1.2vw, 22px); gap: 8px; }
+.topbar .greeting .hello { font-size: clamp(14px, 0.7vw + 9px, 18px); }
+.topbar .greeting .sub { font-size: clamp(10.5px, 0.4vw + 8px, 12.5px); }
+.topbar .greeting { min-width: 0; }
+
+/* ------------------------------------------------------------
+   3) SIDEBAR — width fluid, chhoti screen par icons, mobile par drawer
+   ------------------------------------------------------------ */
+.sidebar { width: var(--sidebar-w); }
+.sidebar .nav-item { font-size: clamp(12.5px, 0.55vw + 9px, 15px); }
+.sidebar .brand .logo { width: clamp(64px, 5.2vw, 104px); height: clamp(64px, 5.2vw, 104px); font-size: clamp(28px, 2.2vw, 44px); }
+.sidebar .brand .name { font-size: clamp(14px, 0.8vw + 8px, 19px); }
+
+/* ------------------------------------------------------------
+   4) POS — 3 columns se 1 column tak khud
+   ------------------------------------------------------------ */
+.pos-layout { gap: var(--af-gap); }
+.pos-cart { border-radius: var(--af-radius); }
+.product-grid { grid-template-columns: repeat(auto-fill, minmax(clamp(112px, 9vw, 170px), 1fr)); gap: var(--af-gap); }
+
+/* ------------------------------------------------------------
+   5) TABLES
+   ------------------------------------------------------------ */
+.card { max-width: 100%; }
+.tbl { width: 100%; border-collapse: collapse; }
+
+/* Desktop/tablet par: chhoti jagah ho to table apne andar scroll ho (page chaura na ho) */
+@media (min-width: 601px) {
+  .card:has(.tbl) { overflow-x: auto; }        /* naye browsers */
+  .tbl-wrap, .exp-tablewrap { overflow-x: auto; }
+  .tbl { min-width: 0; }
+}
+
+/* ------------------------------------------------------------
+   6) LAPTOP ZOOM 125% / 150% — 1024–1400 (zoom karne par yahi asar aata hai)
+   ------------------------------------------------------------ */
+@media (max-width: 1400px) {
+  .pos-layout { grid-template-columns: minmax(0, 1fr) clamp(300px, 26vw, 360px); }
+  .product-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+}
+@media (max-width: 1180px) {
+  .grid-stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  .topbar .greeting .sub { display: none; }   /* jagah bachao, sirf naam rakho */
+}
+
+/* ------------------------------------------------------------
+   7) TABLET (600–900) — icon sidebar + stacked POS + 2-per-row stats
+   ------------------------------------------------------------ */
+@media (max-width: 900px) {
+  .pos-layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .pos-cart { position: static; max-height: none; }
+  .grid-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .form-row, .form-row.cols-3 { grid-template-columns: 1fr 1fr; }
+  .page { padding: 12px; }
+  .modal { max-width: 94vw; }
+  .modal.lg { max-width: 96vw; }
+}
+
+/* ------------------------------------------------------------
+   8) MOBILE (< 600) — sab kuch ek column, 16px inputs (iOS zoom fix)
+   ------------------------------------------------------------ */
+@media (max-width: 600px) {
+  .page { padding: 10px; }
+  .page-title { font-size: clamp(17px, 5vw, 21px); }
+  .form-row, .form-row.cols-3, .form-row.cols-1 { grid-template-columns: 1fr; }
+  .grid-stats { grid-template-columns: 1fr !important; }
+
+  /* inputs 16px se kam NAHI — warna iOS Safari khud page zoom kar deta hai */
+  input, select, textarea, .input { font-size: 16px !important; }
+  .btn { font-size: 13.5px; padding: 10px 14px; }
+  .btn-lg { width: 100%; }
+
+  /* tables card ban jayen — har value ke saath column ka naam (autofit.js se) */
+  .tbl { min-width: 0 !important; border: 0 !important; background: transparent !important; }
+  .tbl thead { display: none !important; }
+  .tbl tbody { display: block !important; }
+  .tbl tr {
+    display: block !important; border: 1px solid var(--border); border-radius: 12px;
+    margin-bottom: 10px; padding: 6px 10px; background: var(--surface);
+    box-shadow: 0 1px 3px rgba(15,26,45,.06);
+  }
+  .tbl td {
+    display: flex !important; align-items: baseline; justify-content: space-between;
+    gap: 12px; border: 0 !important; padding: 6px 0 !important;
+    font-size: 13px; white-space: normal !important; text-align: right !important;
+    border-bottom: 1px dashed var(--border) !important;
+  }
+  .tbl td:last-child { border-bottom: 0 !important; padding-top: 8px !important; }
+  .tbl td:before {
+    content: attr(data-label);
+    font-weight: 800; color: var(--text-soft); font-size: 11px;
+    text-transform: uppercase; letter-spacing: .3px;
+    flex: 0 0 auto; text-align: left; padding-right: 8px;
+  }
+  .tbl td:empty { display: none !important; }
+  /* colspan wali "no records" row normal text jaisi */
+  .tbl td[colspan] { display: block !important; text-align: center !important; }
+
+  /* footer/topbar compact */
+  .topbar { height: 56px; }
+  #mobileMenuBtn { display: inline-flex !important; }
+}
+
+/* ------------------------------------------------------------
+   9) CHHOTA MOBILE (320–400) — sab se tang screen
+   ------------------------------------------------------------ */
+@media (max-width: 400px) {
+  .page { padding: 8px; }
+  .btn { padding: 9px 11px; font-size: 12.5px; }
+  .card { border-radius: 12px; }
+  .modal { padding: 16px 12px; }
+}
+
+/* ------------------------------------------------------------
+   10) BARA MONITOR / TV (1800+) — na bahut chhota, na phaila hua
+   ------------------------------------------------------------ */
+@media (min-width: 1800px) {
+  :root { --sidebar-w: 300px; }
+  .page { max-width: 1720px; margin: 0 auto; width: 100%; }
+  .product-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+}
+
+/* ------------------------------------------------------------
+   11) LANDSCAPE PHONE (chhoti height) — form scroll ho, cut na jaye
+   ------------------------------------------------------------ */
+@media (max-height: 520px) and (orientation: landscape) {
+  .sidebar { height: 100vh; overflow-y: auto; }
+  .modal { max-height: 94vh; padding: 14px; }
+  .pos-layout { height: auto; }
+}
+
+/* ------------------------------------------------------------
+   12) TOUCH DEVICES — bade tap targets (fat-finger fix)
+   ------------------------------------------------------------ */
+@media (hover: none) and (pointer: coarse) {
+  .nav-item { padding-top: 14px; padding-bottom: 14px; }
+  .btn { min-height: 42px; }
+  .qty-ctrl button { width: 36px; height: 36px; }
+  .qp-item { min-height: 58px; }
+}
+
+/* ------------------------------------------------------------
+   13) RTL — Urdu mode me bhi fit
+   ------------------------------------------------------------ */
+[dir="rtl"] .sidebar { border-right: 0; border-left: 1px solid rgba(255,255,255,0.08); }
+html[dir="rtl"] .tbl td { text-align: right; }
+
+/* ------------------------------------------------------------
+   14) PRINT — screen fit ka koi asar print par na ho
+   ------------------------------------------------------------ */
+@media print {
+  .page { max-width: none !important; padding: 0 !important; }
+  html, body { overflow: visible !important; }
+}

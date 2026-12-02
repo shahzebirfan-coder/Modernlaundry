@@ -590,6 +590,20 @@ table.tbl { width:100%; border-collapse: collapse; }
 .po-slip table.po-items td.po-rate { width: 20%; text-align: right; white-space: nowrap; }
 .po-slip table.po-items th.po-amt,
 .po-slip table.po-items td.po-amt { width: 22%; text-align: right; white-space: nowrap; }
+.po-slip table.po-items tfoot td {
+  border-top: 1.5px solid #000; border-bottom: 0;
+  font-weight: 900; padding-top: 3px;
+}
+.po-slip table.po-items.po-polist th,
+.po-slip table.po-items.po-polist td { font-size: 9.5px; }
+/* 4-column PO list (DUE ke sath) — columns tang, kuch bahar na jaye */
+.po-slip table.po-items.po-4col th.po-it,
+.po-slip table.po-items.po-4col td.po-it  { width: 37%; }
+.po-slip table.po-items.po-4col th.po-qty,
+.po-slip table.po-items.po-4col td.po-qty { width: 13%; }
+.po-slip table.po-items.po-4col th.po-amt,
+.po-slip table.po-items.po-4col td.po-amt { width: 25%; font-size: 9px; }
+.po-slip .po-due-col { font-weight: 900; }
 .po-slip .po-sub { font-size: 8.5px; font-weight: 600; }
 .po-slip .po-empty { text-align: center !important; font-weight: 700; }
 
