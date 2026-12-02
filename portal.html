@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Modern Dry Cleaners — Order Tracker</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Naskh+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
@@ -736,6 +736,7 @@
       .portal-modal .form-row { grid-template-columns: 1fr; }
     }
   </style>
+  <link rel="stylesheet" href="assets/css/autofit.css?v=20261125.3" />
 </head>
 <body>
   <div id="modal-root"></div>
@@ -819,8 +820,8 @@
   <script src="assets/js/db.js"></script>
   <script src="assets/js/utils.js"></script>
   <script src="assets/js/portal-helpers.js"></script>
-  <script src="assets/js/pickup-ops.js?v=20261125.1"></script>
-  <script src="assets/js/occasions.js?v=20261125.1"></script>
+  <script src="assets/js/pickup-ops.js?v=20261125.3"></script>
+  <script src="assets/js/occasions.js?v=20261125.3"></script>
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
   <script>
@@ -1651,6 +1652,6 @@
       } catch(e){ console.warn('terms load failed', e); }
     })();
   </script>
-  <script src="assets/js/guard.js?v=20261125.1"></script>
+  <script src="assets/js/guard.js?v=20261125.3"></script>
 </body>
 </html>

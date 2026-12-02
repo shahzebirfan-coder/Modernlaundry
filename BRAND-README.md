@@ -1577,3 +1577,70 @@ likhi hui entry gayab. Isi liye "page expire ho raha hai" mehsoos hota tha (aur 
 **Preview:** `preview/expenses-datasafery-preview.html`.
 
 Version: `?v=20261125.1`, sw `modern-dry-cleaners-pos-v65`.
+
+### 20.7 Auto Screen Fit — har screen / zoom / mobile (`?v=20261125.2` / sw `v66`)
+
+Client: *"website ko auto screen adjust wala kuch karo — ju screen size ho woh us mein fit ho jai (laptop zoom in/out, customer mobile ya tablet par khole)."*
+
+**Nayi files**
+| File | Kaam |
+|---|---|
+| `assets/css/autofit.css` | fluid tokens + saare breakpoints (sab sheets ke **baad** load hoti hai) |
+| `assets/js/autofit.js` | tables ke cell par column label, mobile ki asli height (`--app-vh`), zoom/rotate par refit |
+
+**Fluid tokens:** `--af-pad`, `--af-gap`, `--af-fs-title/sub/body` = `clamp()`; `--sidebar-w: clamp(212px, 17vw, 288px)`.
+
+**Breakpoints (browser zoom inhe hi trigger karta hai)**
+
+| Screen / zoom | Kya hota hai |
+|---|---|
+| 1800px+ (TV) | sidebar 300px, page max 1720px center, tiles 180px |
+| 1400px (zoom 125–150%) | POS 2 columns, tiles 132px |
+| 1180px | stats 180px min, topbar ka sub-text chhupta |
+| 900px (tablet) | POS 1 column, stats 2-per-row, forms 2-col, modal 96vw |
+| 600px (phone) | sab 1 column, **inputs 16px** (iOS khud zoom nahi karta), **tables → cards** |
+| 400px (chhota phone) | padding 8px, chhote buttons |
+| height ≤520 + landscape | modal/sidebar scroll, POS auto height |
+
+**Mobile tables → cards:** `autofit.js` har `table.tbl` ke cell par `data-label` (column ka naam) lagata hai;
+600px se neeche har row card banti hai aur `Date / Expense / Amount` labels ke saath value dikhti hai.
+
+**Safety:** `overflow-x: hidden` (page kabhi chaura nahi), `img/video/svg max-width:100%`, har flex/grid cell
+`min-width:0` (lamba naam box ko na tore), `-webkit-text-size-adjust:100%` (iOS landscape text fix),
+`viewport-fit=cover` + `visualViewport` (address bar/notch), touch devices par bade tap targets (min 42px).
+`@media print` me autofit ka koi asar nahi — invoice print bilkul waisa hi.
+
+**Files bhi update:** `portal.html`, `reviews.html` (customer-facing) me bhi autofit.css.
+
+**Tests:** `tautofit.js` **37 ✓** (3 simulated screens: phone/laptop/TV; labels, colspan skip, breakpoints, print guard).
+Sab 23 suites + recovery green.
+**Preview:** `preview/autofit-preview.html` (laptop 1366 / tablet 768 / mobile 390 ek sath).
+
+Version: `?v=20261125.2`, sw `modern-dry-cleaners-pos-v66`.
+
+### 20.8 Vendor Invoice — koi bhi date range, thermal print (`?v=20261125.3` / sw `v67`)
+
+Client: *"custom date, weekly, 15 days wagera ka print nikalna ho Purchase Order page se — thermal printer se proper print aayega? poore details ke sath?"*
+
+**Jawab: haan.** Purchase Orders → **Generate Weekly Invoice** ab poora date-range invoice deta hai aur print wahi thermal slip hai jo PO ka hai.
+
+**Presets (dialog me):** aaj ka · aakhri **7 din** · is hafte (Mon–aaj) · **pichla hafta** (Mon–Sun) · **aakhri 15 din** · **aakhri 30 din** · is mahine ka · pichla mahina · **custom tareekh**.
+
+**Generate se pehle live count:** "✅ 12 PO • 252 pcs • Total Rs. 13,084 • Due Rs. 6,050" — ghalat range ka print bach jata hai.
+**Option:** vendor ko **due/outstanding dikhana hai ya nahi** (3-column ya 4-column PO list khud chun jati hai).
+**Validation:** khali range → warning; `From > To` → error.
+
+**Slip par (80mm / 58mm):** logo, shop naam + address/phone, `VENDOR INVOICE`, range label
+(*28 Nov – 12 Dec 2026 • 15 din*), vendor/contact/phone, period, `12 PO • 252 pcs`, print date,
+**ITEM SUMMARY** (qty/rate/amount + TOTAL row), **PURCHASE ORDERS** (PO+date, pcs, total, due),
+**GRAND TOTAL / Paid / OUTSTANDING / Total Pieces**, signature (vendor + authorized), cut line.
+
+**Naap (asli 80mm roll, WeasyPrint proof):**
+```
+7 din,  12 PO × 10 items → 1 page, 161 mm
+15 din, 12 PO × 10 items → 1 page, 174 mm   (~7 inch), koi column cut nahi
+```
+`tposlip.js` (30 ✓) + `tvendorinv.js` (**32 ✓**). Sab 24 suites + recovery green.
+**Preview:** `preview/vendor-invoice-thermal-preview.html` (weekly / 15-din / custom, side by side).
+
+Version: `?v=20261125.3`, sw `modern-dry-cleaners-pos-v67`.

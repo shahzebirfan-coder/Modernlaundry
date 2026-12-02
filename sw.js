@@ -1,4 +1,4 @@
-const CACHE_NAME = 'modern-dry-cleaners-pos-v65';
+const CACHE_NAME = 'modern-dry-cleaners-pos-v67';
 const urlsToCache = [
   './',
   './index.html',
