@@ -1751,3 +1751,95 @@ Natija: **`tprodwiring.js` → 20 ✓** (naya), `twhatsapppdf` 32 ✓, `twaflow`
 ### Client ke liye
 > "Yeh bug aap ke data ka masla nahi tha — app ka PDF module customer ko dhoond hi nahi raha tha.
 >  Ab phone number theek milta hai, PDF banti hai aur WhatsApp chat khulti hai."
+
+---
+
+## 23. WhatsApp Direct Send — invoice PDF khud customer ke WhatsApp par (`?v=20261125.6` / sw `v70`)
+
+**Client:** *"PDF pehle Downloads me jati hai, phir mujhe WhatsApp me attach karni parti hai —
+kya khud us contact number par chali jaye?"*
+
+**Jawab: haan — lekin sirfMeta ke WhatsApp Business Cloud API se.** Browser apni marzi se kisi ke
+WhatsApp par file nahi bhej sakta (warna duniya bhar spam hota). Is liye app me naya module:
+
+| File | Kya karta hai |
+|---|---|
+| `assets/js/wa-cloud.js` (naya) | PDF → Meta par upload → customer ko document/template message. Error handling + setup UI. |
+| `assets/js/invoice-pdf.js` | `sendInvoicePdfOnWhatsApp()` me naya step: direct ON ho to **pehle seedha bhejne ki koshish**, warna purana manual raasta (kabhi dead-end nahi) |
+| `assets/js/pages/settings.js` | Settings → 📱 WhatsApp me naya button **"📤 WhatsApp Direct Send — Setup / Test"** + live status |
+| `assets/js/whatsapp.js` | naya result `sent-direct` → toast *"✅ Invoice PDF seedha customer ke WhatsApp par bhej di gayi"* |
+
+### Flow (direct ON)
+```
+Invoice PDF banti hai (offline, jsPDF)
+   → POST /{phoneId}/media          (PDF upload, multipart)
+   → POST /{phoneId}/messages       type=document  (customer ne 24h me message kiya ho)
+                                 ya type=template  header=DOCUMENT (24h se bahar)
+   → order.whatsappLog += { channel: 'cloud-api' }
+```
+Koi download nahi, koi 📎 attach nahi — bas ek click.
+
+### Client ko kya karna hoga (ek dafa, Meta par)
+1. **Meta Business account** + business verification (shop ke naam par).
+2. **WhatsApp Business number** — naya ya mojooda (us number ka normal WhatsApp app band ho jata hai).
+3. **Phone Number ID + permanent token** (System User) → Settings me daalein.
+4. **Template** (category *Utility*, header *DOCUMENT*, body me 4 variables: name / invoice / total / due) — approve hone me 1–2 din. *(Agar customer ne 24 ghante me message kiya ho to template ke baghair bhi chalta hai.)*
+5. **Billing Hub** me card. Pakistan rate (Oct 2026): **utility ≈ $0.0150 ≈ Rs 4.2 per message** — sirf bhejne par. [1](https://usewhapi.com/whatsapp-api-pricing/pakistan/) [2](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing)
+
+### Safety (client ke "kuch toot na jaye" ke mutabiq)
+- Config na ho / band ho / fail ho → **chup-chaap purana raasta** (download + WhatsApp) — app kabhi rukta nahi.
+- Meta ka error **Roman Urdu** me saaf: token expire, ghalat Phone Number ID, 24-ghante window, template ghalat, number par WhatsApp nahi, test-number allow-list.
+- **Token** sirf `Authorization` header me jata hai — URL me kabhi nahi, error message me mask hota hai, field `type=password`.
+- CORS/network block ho jaye to bhi manual raasta chalta hai (browser se Meta ko direct call har network par possible nahi hoti).
+- **Data safety:** sirf `settings.waCloud` (config) aur `orders.whatsappLog` (audit) likha jata hai — order/customer ka data nahi chhua jata.
+- Bonus fix: `markSent()` purana (stale) `whatsappLog` array overwrite kar deta tha — ab fresh record se parhta hai, is liye cloud-api ki log entry zaya nahi hoti.
+
+### Tests
+`twacloud.js` (naya) — **48 ✓**: number formatting, document path, template path (header document + 4 body params), 6 tarah ke Meta errors, token leak, end-to-end button click, phone na ho, settings UI, data safety.
++ `tprodwiring` 20 ✓ · `twhatsapppdf` 32 ✓ · `twaflow` 24 ✓ · `twapdf` 23 ✓ · `tvendorinv` 32 ✓ · `tposlip` 30 ✓ · `tautofit` 37 ✓ · `tprintpages` 32 ✓ · `thealth` 17 ✓ · `tsyncguard` 14 ✓ · `tpieces` 35 ✓ · `tpdf` 24 ✓
+
+### Client ke liye jawab
+> "Ji haan — ab app khud invoice PDF customer ke WhatsApp par bhej sakti hai. Iske liye Meta
+> (WhatsApp walon) par shop ka Business account banwana parta hai aur ek dafa lagta hai ~Rs 4.2
+> per invoice. Setup maine app ke andar hi bana diya hai: Settings → 📱 WhatsApp → **Direct Send (Setup/Test)**.
+> Jab tak setup na ho, purana tareeqa (download + WhatsApp) waise hi chalta rahega."
+
+---
+
+## 24. Share sheet — chat khule, PDF pehle se attached (`?v=20261125.7` / sw `v71`)
+
+**Client:** *"Jab invoice PDF par click karein to WhatsApp Business ki chat window khule aur PDF
+pehle se attached ho — sirf Send dabana pade."*
+
+### Pehle sach
+WhatsApp me **koi URL/link nahi** hai jo chat khol kar file pehle se attach kar de. `wa.me` sirf
+*text* le jata hai — file nahi. Jo bhi tool "auto-attach" ka dawa karta hai, wo background me
+WhatsApp Web automation ya unofficial API use karta hai (account ban ka khatra + data safety ka masla).
+
+### Jo app me hai (sab se qareeb ka legal raasta)
+| Raasta | Kya hota hai | Send kya dabana? |
+|---|---|---|
+| **Share sheet** (naya, ab PC par bhi) | OS ka share sheet → WhatsApp Business → chat → file **pehle se attached** | sirf **Send** |
+| Direct send (Cloud API, §23) | PDF khud chali jati hai, koi window nahi | kuch nahi |
+| Download + `wa.me` | PDF + chat khulti hai | 📎 + Send |
+
+**Windows 10/11 / macOS:** WhatsApp Desktop install ho to share sheet me WhatsApp aata hai —
+`Share` → WhatsApp → contact → Send. **Android/iOS:** share sheet → WhatsApp Business → chat → Send.
+
+### Code change
+- Pehle share sheet **sirf phone** par chalti thi (`handheld` check) — PC par seedha download ho jata tha.
+  Ab PC par bhi try hoti hai; support na ho to **download fallback** khud chal jata hai.
+- Chhota bug bhi theek hua: `navigator.canShare` mojood na ho to purana check **crash** kar sakta tha
+  (short-circuit) — ab `try/catch` me safe hai.
+- **Naya Settings toggle:** 📱 WhatsApp card me — *"📎 Share sheet se bhejein (chat + PDF pehle se attached)"*
+  (ON default). OFF karne par purana raasta: PDF download + WhatsApp chat (📎 se attach).
+
+### Tests
+`twhatsapppdf.js` → **40 ✓** (3 naye: PC share sheet, share support na ho → download, OFF toggle)
++ `twacloud` 48 ✓ · `twaflow` 24 ✓ · `tprodwiring` 21 ✓ · `twapdf` 23 ✓ · `tvendorinv` 32 ✓ ·
+`tposlip` 30 ✓ · `tautofit` 37 ✓ · `tprintpages` 32 ✓ · `thealth` 17 ✓ · `tsyncguard` 14 ✓ · `tpieces` 35 ✓ · `tpdf` 24 ✓
+
+### Client ke liye
+> "Chat window + PDF attached: **share sheet** wala raasta sab se qareeb hai — Windows/phone par
+>  WhatsApp chunein, chat chunein, bas **Send**. Agar bilkul bina kisi click ke chahiye to
+>  WhatsApp Cloud API (§23) — us me window hi nahi khulti, PDF khud chali jati hai."
