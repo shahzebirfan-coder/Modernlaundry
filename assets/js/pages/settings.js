@@ -279,6 +279,23 @@ function renderSettings() {
           <div class="card-header"><h3>📱 WhatsApp Templates</h3></div>
           <p style="color:var(--text-soft);font-size:12px;margin-bottom:14px;">Customize auto-prompted messages sent when order status changes.</p>
           <button class="btn btn-primary btn-block" id="openWaTplBtn">📱 Customize WhatsApp Templates</button>
+          <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;background:var(--surface-alt);border-radius:10px;padding:12px;margin-top:12px;">
+            <input type="checkbox" id="waPreferShare" ${(s.whatsappPreferShare !== false) ? 'checked' : ''} style="width:20px;height:20px;margin-top:2px;accent-color:#25D366;"/>
+            <span style="font-size:13px;line-height:1.5;">
+              <b>📎 Share sheet se bhejein (chat + PDF pehle se attached)</b><br>
+              <span style="color:var(--text-soft);font-size:12px;">
+                ON: WhatsApp Business chunein → chat → sirf <b>Send</b> dabana hai (PC aur phone dono par,
+                jahan Windows/macOS/Android/iOS support karte hain).<br>
+                OFF: PDF download hogi + WhatsApp chat khulegi (📎 se attach karna hoga).
+              </span>
+            </span>
+          </label>
+          <div id="waCloudStatus" style="font-size:12px;margin-top:12px;"></div>
+          <button class="btn btn-secondary btn-block" id="openWaCloudBtn" style="margin-top:8px;">📤 WhatsApp Direct Send — Setup / Test</button>
+          <p style="color:var(--text-soft);font-size:11px;margin-top:8px;line-height:1.5;">
+            ON hone par <b>Invoice PDF</b> khud customer ke WhatsApp par chali jati hai
+            (download + 📎 attach ki zaroorat nahi). Off ho to purana tareeqa chalta rahega.
+          </p>
         </div>
 
         <div class="card" style="margin-bottom:20px;">
@@ -592,6 +609,23 @@ function renderSettings() {
   if ($('#openARBtn')) $('#openARBtn').onclick = () => openAutoReplyEditor();
   if ($('#checkStorageBtn')) $('#checkStorageBtn').onclick = () => showStorageStatus();
   if ($('#openWaTplBtn'))  $('#openWaTplBtn').onclick  = () => openWhatsAppTemplateEditor();
+  if ($('#openWaCloudBtn')) $('#openWaCloudBtn').onclick = () => openWhatsAppCloudManager();
+  if ($('#waPreferShare')) $('#waPreferShare').onchange = (e) => {
+    DB.saveSettings({ whatsappPreferShare: !!e.target.checked });
+    toast(e.target.checked ? 'Share sheet ON — chat khulegi PDF pehle se attached' : 'Share sheet OFF — PDF download + chat', 'success');
+    if (typeof logAction === 'function') logAction('settings.waShareSheet', String(!!e.target.checked));
+  };
+  /* status line — Setup manager aur yahan dono jagah refresh hoti hai */
+  window.WA_CLOUD_REFRESH = function () {
+    const el = $('#waCloudStatus');
+    if (!el) return;
+    if (typeof window.WA_CLOUD === 'undefined') { el.innerHTML = '<span style="color:#b91c1c;">Module load nahi hua</span>'; return; }
+    const st = window.WA_CLOUD.status();
+    const color = st.state === 'on' ? '#16a34a' : (st.state === 'config' ? '#b45309' : 'var(--text-soft)');
+    el.innerHTML = '<span style="color:' + color + ';font-weight:700;">' +
+      (st.state === 'on' ? '🟢 ' : (st.state === 'config' ? '🟡 ' : '⚪ ')) + escapeHtml(st.text) + '</span>';
+  };
+  if (window.WA_CLOUD_REFRESH) window.WA_CLOUD_REFRESH();
   if ($('#openGDriveBtn')) $('#openGDriveBtn').onclick = () => {
     promptPasswordModal('Access GDrive Settings', () => openGDriveManager());
   };

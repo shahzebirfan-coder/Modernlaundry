@@ -160,8 +160,11 @@ function openWhatsAppStatusDialog(orderId, status) {
       if (typeof logAction === 'function') {
         logAction('whatsapp.sent', `Status "${status}" → ${c.name} (${DB.invoiceLabel(o)}) [${channel}]`);
       }
-      const sent = o.whatsappLog || [];
-      sent.push({ status, sentAt: new Date().toISOString(), by: DB.currentUser()?.username, channel });
+      /* stale array na likhein — fresh record se lein, warna dusre module ki
+         entry (misal cloud-api log) overwrite ho jati hai */
+      const fresh = DB.get('orders', orderId) || o;
+      const sent = (fresh.whatsappLog || []).slice();
+      sent.push({ status, sentAt: new Date().toISOString(), by: (DB.currentUser() || {}).username, channel });
       DB.update('orders', orderId, { whatsappLog: sent });
       if ($('#waDontAsk', m) && $('#waDontAsk', m).checked) {
         sessionStorage.setItem('mrLaundryWaPause', isoDay());
@@ -230,7 +233,8 @@ function openWhatsAppStatusDialog(orderId, status) {
         setTimeout(() => { try { prog.style.display = 'none'; } catch (e) {} }, 6000);
       }
       if (res === 'cancelled') { setStep(100, 'Share cancel kiya gaya'); return; }
-      if (res === 'shared') { markSent('whatsapp-pdf'); toast('✅ PDF + message share ho gaye', 'success'); closeModal(); }
+      if (res === 'sent-direct') { markSent('whatsapp-cloud'); toast('✅ Invoice PDF seedha customer ke WhatsApp par bhej di gayi', 'success', 8000); closeModal(); }
+      else if (res === 'shared') { markSent('whatsapp-pdf'); toast('✅ PDF + message share ho gaye', 'success'); closeModal(); }
       else if (res === 'downloaded') { markSent('whatsapp-pdf'); toast('PDF save ho gayi — WhatsApp me 📎 attach karein', 'success', 8000); closeModal(); }
       else if (res === 'downloaded-manual') { markSent('whatsapp-pdf'); toast('PDF save ho gayi — neechay diye link se WhatsApp kholein', 'warning', 9000); }
       else if (res === 'no-phone') { toast('Customer ka phone number nahi hai', 'error'); }
@@ -376,7 +380,8 @@ Aap ka invoice PDF attach hai. Shukriya!`;
       catch (e) { toast('PDF bhejne me masla: ' + (e.message || e), 'error', 8000); }
       clearTimeout(safety);
       unlock();
-      if (res === 'shared') { toast('✅ PDF share ho gayi', 'success'); closeModal(); }
+      if (res === 'sent-direct') { toast('✅ Invoice PDF seedha customer ke WhatsApp par bhej di gayi', 'success', 8000); closeModal(); }
+      else if (res === 'shared') { toast('✅ PDF share ho gayi', 'success'); closeModal(); }
       else if (res === 'downloaded') { toast('PDF save ho gayi — WhatsApp me 📎 attach karein', 'success', 8000); closeModal(); }
       else if (res === 'downloaded-manual') { toast('PDF save ho gayi — neechay diye link se WhatsApp kholein', 'warning', 9000); }
       else if (res === 'no-phone') toast('Phone number nahi hai', 'error');

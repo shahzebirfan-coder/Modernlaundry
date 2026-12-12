@@ -501,6 +501,34 @@
     const text = messageText || defaultPdfCaption(order);
     const handheld = isHandheld();
 
+    /* ============================================================
+       SEEDHA CUSTOMER KE WHATSAPP PAR (WhatsApp Business Cloud API)
+       ------------------------------------------------------------
+       Client: "PDF downloads me jati hai, phir manually bhejni parti hai —
+                 kya khud chali jaye?"
+       Agar Settings me Cloud API config mojood ho aur ON ho → PDF banti hai aur
+       seedha customer ke number par chali jati hai. Kuch bhi na ho (config na ho,
+       fail ho, network block) → neeche purana manual raasta chalta rahega.
+       ============================================================ */
+    if (opts.direct !== false && window.WA_CLOUD && typeof window.WA_CLOUD.sendInvoiceDirect === 'function'
+        && window.WA_CLOUD.ready()) {
+      try {
+        onStep(30, '📲 PDF seedha customer ke WhatsApp par bhej rahe hain…');
+        const r = await withTimeout(window.WA_CLOUD.sendInvoiceDirect(order, { caption: text }), 45000, 'WhatsApp par bhejna');
+        if (r && r.ok) {
+          onStep(100, '✅ Customer (' + (r.to || '') + ') ke WhatsApp par bhej diya');
+          return 'sent-direct';
+        }
+        /* direct fail → user ko wajah batao, phir manual raasta (dead end nahi) */
+        if (r && !r.skipped) {
+          uiToast('Seedha nahi ja saka: ' + (r.message || 'unknown') + (r.hint ? ' — ' + r.hint : ''), 'warning');
+          if (typeof console !== 'undefined') console.warn('[wa-cloud]', r);
+        }
+      } catch (e) {
+        uiToast('Seedha bhejne me masla: ' + (e.message || e) + ' — PDF download kar rahe hain', 'warning');
+      }
+    }
+
     /* ---------- STEP 1: PDF ---------- */
     let built = null, blob = null, file = null;
     try {
@@ -521,13 +549,35 @@
       return 'error';
     }
 
-    /* ---------- STEP 2: PHONE par share sheet (file + message) ---------- */
-    const canShareFiles = file && handheld &&
-      typeof navigator.canShare === 'function' && (function () { try { return navigator.canShare({ files: [file] }); } catch (e) { return false; } })();
+    /* ============================================================
+       STEP 2 — SHARE SHEET (file pehle se attached)
+       ------------------------------------------------------------
+       Client: "chat window khule aur PDF pehle se attached ho, sirf Send dabana pade"
+       Browser me WhatsApp ko seedha file dene ka koi URL nahi hai. Lekin OS ka
+       share sheet yeh kaam karta hai:
+          • Android / iOS : share sheet → WhatsApp Business → chat → Send
+          • Windows 10/11 : share sheet → WhatsApp (Desktop) → chat → Send
+          • macOS         : share sheet → WhatsApp → chat → Send
+       File pehle se attached hoti hai. Isi liye ab PC par bhi try karte hain
+       — agar OS/browser support na kare to neeche download raasta khud chal jata hai.
+       Alag setting se band bhi kiya ja sakta hai (whatsappPreferShare = false).
+       ============================================================ */
+    let preferShare = true;
+    try {
+      const dbx = DBref();
+      const st = (dbx && dbx.settings) ? (dbx.settings() || {}) : {};
+      if (st.whatsappPreferShare === false) preferShare = false;
+    } catch (e) {}
+    let shareOk = false;
+    try {
+      shareOk = !!(file && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] }));
+    } catch (e) { shareOk = false; }
+    const canShareFiles = !!(file && preferShare && shareOk);
 
     if (canShareFiles) {
       try {
-        onStep(80, '📤 Share sheet — WhatsApp chunein…');
+        onStep(80, handheld ? '📤 WhatsApp Business chunein — PDF pehle se attached hai…'
+                            : '📤 Share sheet: WhatsApp chunein — PDF pehle se attached hai…');
         /* 90s cap: share sheet par user ka faisla laazmi hai, lekin button kabhi hamesha ke liye atka nahi rahega */
         await withTimeout(
           navigator.share({ files: [file], title: built.fileName, text: text }),
@@ -538,7 +588,7 @@
       } catch (e) {
         if (e && e.name === 'AbortError') { onStep(100, 'Share cancel kiya gaya'); return 'cancelled'; }
         console.warn('[pdf] share fail → download path', e);
-        uiToast('Share nahi ho saka — PDF download kar ke 📎 se bhejein', 'warning');
+        uiToast('Share sheet nahi khuli — PDF download kar rahe hain (WhatsApp chat khud khul jayega)', 'warning');
       }
     }
 
