@@ -364,39 +364,202 @@
     built.doc.save(built.fileName);
     return built.fileName;
   }
-  /* Ek click ka mahazra: PDF + WhatsApp */
-  async function sendInvoicePdfOnWhatsApp(order, messageText) {
-    const c = (window.DB.get('customers', order.customerId) || {});
-    if (!c.phone) { (window.toast || console.warn)('Customer ka phone number nahi hai', 'error'); return 'no-phone'; }
+
+  /* ============================================================
+     BUG FIX (client report: "PDF ban rahi hai… par stuck ho jata hai")
+     ------------------------------------------------------------
+     Purana flow:  await navigator.share(...)  → agar share sheet kabhi
+     resolve/reject na kare (iOS in-app browser, Android WebView, ya PC
+     par share cancel) to button hamesha disabled reh jata tha aur koi
+     toast bhi nahi aata tha → user ko lagta tha app hang ho gaya.
+
+     Naya flow:
+       1. PDF hamesha pehle ban kar save/download (koi await nahi jo latak jaye)
+       2. PHONE  → share sheet (unlimited nahi, 90s cap) — WhatsApp chunein
+          PC     → seedha WhatsApp chat + PDF downloads me (share sheet PC par
+                   latak sakti hai, is liye wahan Web Share use NAHI karte)
+       3. kuch bhi fail ho to SAAMNE message + button wapas chalu
+       4. har step ka timeout — 20s PDF, 90s share. Kabhi endless "ban rahi hai" nahi.
+     ============================================================ */
+
+  /* timeouts — test me chhote kar sakte hain (window.MDC_PDF_TIMEOUTS) */
+  function T() {
+    const o = (typeof window !== 'undefined' && window.MDC_PDF_TIMEOUTS) || {};
+    return {
+      engine: +o.engine || 14000,
+      build:  +o.build  || 20000,
+      share:  +o.share  || 90000
+    };
+  }
+
+  /* toast() agar page par na ho to bhi message zaroor nazar aaye */
+  function uiToast(msg, type) {
+    try { if (typeof window.toast === 'function') { window.toast(msg, type); return; } } catch (e) {}
+    try {
+      let box = document.getElementById('pdf-status');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'pdf-status';
+        box.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483000;' +
+          'background:#166534;color:#fff;padding:12px 18px;border-radius:10px;' +
+          'font:600 13px/1.45 system-ui,-apple-system,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.35);' +
+          'max-width:92vw;text-align:center;';
+        document.body.appendChild(box);
+      }
+      box.textContent = msg;
+      box.style.background = type === 'error' ? '#b91c1c' : (type === 'warning' ? '#b45309' : '#166534');
+      clearTimeout(uiToast._t);
+      uiToast._t = setTimeout(() => { try { box.remove(); } catch (e) {} }, 9000);
+    } catch (e) { console.warn('[pdf]', msg); }
+  }
+
+  /* koi bhi promise latak jaye to yahan timeout lag jata hai */
+  function withTimeout(promise, ms, label) {
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        const dur = ms >= 1000 ? (Math.round(ms / 100) / 10) + ' second' : ms + ' ms';
+        reject(new Error((label || 'Kaam') + ' ' + dur + ' me mukammal nahi hua'));
+      }, ms);
+      Promise.resolve(promise).then(
+        v => { clearTimeout(t); resolve(v); },
+        e => { clearTimeout(t); reject(e); }
+      );
+    });
+  }
+
+  /* jsPDF der se load ho (slow internet / pehli dafa) to thoda intizar */
+  async function waitForEngine(ms) {
+    const end = Date.now() + (ms || 10000);
+    while (Date.now() < end) {
+      if (window.jspdf && window.jspdf.jsPDF) return true;
+      await new Promise(r => setTimeout(r, 120));
+    }
+    return !!(window.jspdf && window.jspdf.jsPDF);
+  }
+
+  /* mobile hai ya PC — PC par Web Share sheet use nahi karte (wahan latak jati hai) */
+  function isHandheld() {
+    try {
+      const ua = navigator.userAgent || '';
+      if (/Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(ua)) return true;
+      if (navigator.maxTouchPoints > 1 && window.innerWidth < 1024) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  /* popup block ho jaye to user ke liye asli link (click = user activation) */
+  function waFallbackLink(phone, text) {
+    const url = waUrlFor(phone, text);
+    try {
+      const bar = document.createElement('div');
+      bar.id = 'wa-open-fallback';
+      bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483000;' +
+        'background:#0f172a;color:#fff;padding:12px 16px;border-radius:12px;display:flex;gap:10px;align-items:center;' +
+        'font:600 13px/1.4 system-ui,-apple-system,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.4);max-width:94vw;flex-wrap:wrap;justify-content:center;';
+      bar.innerHTML = '<span>PDF download ho gayi. WhatsApp chat kholne ke liye dabayein:</span>' +
+        '<a href="' + url + '" target="_blank" rel="noopener" style="background:#25D366;color:#04240f;text-decoration:none;' +
+        'padding:9px 16px;border-radius:999px;font-weight:800;">WhatsApp kholain</a>' +
+        '<button type="button" style="background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff;' +
+        'padding:8px 12px;border-radius:999px;cursor:pointer;">Band karein</button>';
+      const btn = bar.querySelector('button');
+      if (btn) btn.onclick = () => { try { bar.remove(); } catch (e) {} };
+      document.body.appendChild(bar);
+      setTimeout(() => { try { bar.remove(); } catch (e) {} }, 60000);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /* Ek click ka mahazra: PDF + WhatsApp.
+     opts.onStep(pct, text) — UI ko live progress dikhane ke liye (modal strip). */
+  async function sendInvoicePdfOnWhatsApp(order, messageText, opts) {
+    opts = opts || {};
+    const onStep = typeof opts.onStep === 'function' ? opts.onStep : function () {};
+
+    const c = (window.DB && window.DB.get('customers', order.customerId)) || {};
+    if (!c.phone) { uiToast('Customer ka phone number nahi hai', 'error'); return 'no-phone'; }
+
     const text = messageText || defaultPdfCaption(order);
+    const handheld = isHandheld();
 
-    let built;
-    try { built = pdfFile(order); }
-    catch (e) { (window.toast || console.warn)(e.message || 'PDF ban nahi saka', 'error'); return 'error'; }
+    /* ---------- STEP 1: PDF ---------- */
+    let built = null, blob = null, file = null;
+    try {
+      onStep(12, '⏳ PDF engine tayyar kar rahe hain…');
+      if (!(window.jspdf && window.jspdf.jsPDF)) {
+        const ok = await withTimeout(waitForEngine(T().engine - 2000), T().engine, 'PDF engine load hona');
+        if (!ok) throw new Error('PDF engine load nahi hua (jspdf) — page ek dafa refresh karein');
+      }
+      onStep(35, '⏳ Invoice PDF ban rahi hai…');
+      built = await withTimeout(Promise.resolve().then(() => buildInvoicePdf(order)), T().build, 'PDF banana');
+      blob = built.doc.output('blob');
+      try { file = new File([blob], built.fileName, { type: 'application/pdf' }); } catch (e) { file = null; }
+      onStep(65, '✅ PDF tayyar — ab bhejne ki taiyari…');
+    } catch (e) {
+      const msg = (e && e.message) ? e.message : String(e);
+      console.warn('[pdf] build fail', e);
+      uiToast('PDF nahi ban saki: ' + msg, 'error');
+      return 'error';
+    }
 
-    /* Phone / tablet: file ke sath seedha share sheet (WhatsApp chunein → send) */
-    if (built.file && navigator.canShare && navigator.canShare({ files: [built.file] })) {
+    /* ---------- STEP 2: PHONE par share sheet (file + message) ---------- */
+    const canShareFiles = file && handheld &&
+      typeof navigator.canShare === 'function' && (function () { try { return navigator.canShare({ files: [file] }); } catch (e) { return false; } })();
+
+    if (canShareFiles) {
       try {
-        await navigator.share({
-          files: [built.file],
-          title: built.fileName,
-          text: text
-        });
+        onStep(80, '📤 Share sheet — WhatsApp chunein…');
+        /* 90s cap: share sheet par user ka faisla laazmi hai, lekin button kabhi hamesha ke liye atka nahi rahega */
+        await withTimeout(
+          navigator.share({ files: [file], title: built.fileName, text: text }),
+          T().share, 'Share karna'
+        );
+        onStep(100, '✅ Share ho gaya');
+        return 'shared';
+      } catch (e) {
+        if (e && e.name === 'AbortError') { onStep(100, 'Share cancel kiya gaya'); return 'cancelled'; }
+        console.warn('[pdf] share fail → download path', e);
+        uiToast('Share nahi ho saka — PDF download kar ke 📎 se bhejein', 'warning');
+      }
+    }
+
+    /* ---------- STEP 3: PDF save + WhatsApp chat ---------- */
+    let saved = false;
+    try {
+      onStep(80, '⬇️ PDF download ho rahi hai…');
+      built.doc.save(built.fileName);
+      saved = true;
+    } catch (e) {
+      console.warn('[pdf] save fail', e);
+    }
+    if (!saved && file && typeof navigator.canShare === 'function') {
+      /* download block ho gaya (iOS in-app browser) — share dobara try */
+      try {
+        onStep(88, '📤 PDF share kar rahe hain…');
+        await withTimeout(navigator.share({ files: [file], title: built.fileName, text: text }), T().share, 'Share karna');
         return 'shared';
       } catch (e) {
         if (e && e.name === 'AbortError') return 'cancelled';
+        uiToast('PDF save/share nahi ho saki — Settings → Data Health me backup le kar page refresh karein', 'error');
+        return 'error';
       }
     }
-    /* PC: PDF save + WhatsApp chat kholein (message ready).
-       Browser file ko wa.me me attach nahi kar sakta — is liye PDF download +
-       WhatsApp chat dono khulte hain; user sirf 📎 dabata hai. */
-    try { built.built.doc.save(built.fileName); } catch (e) {}
-    try { window.open(waUrlFor(c.phone, text), '_blank'); } catch (e) { window.location.href = waUrlFor(c.phone, text); }
+
+    onStep(92, '📱 WhatsApp chat khul raha hai…');
+    let opened = null;
+    try { opened = window.open(waUrlFor(c.phone, text), '_blank'); } catch (e) { opened = null; }
+    if (!opened) {
+      /* popup blocked — user ko asli link dein (koi dead-end nahi) */
+      waFallbackLink(c.phone, text);
+      onStep(100, '⚠️ Popup block hua — neechay diye link se WhatsApp kholein');
+      return 'downloaded-manual';
+    }
+    onStep(100, '✅ PDF download + WhatsApp khul gaya');
     return 'downloaded';
   }
 
   window.MDC_PDF = { buildInvoicePdf, buildInvoiceFile: pdfFile, downloadInvoicePdf, savePdf,
-                     shareInvoicePdf, sendInvoicePdfOnWhatsApp, waUrlFor, defaultPdfCaption };
+                     shareInvoicePdf, sendInvoicePdfOnWhatsApp, waUrlFor, defaultPdfCaption,
+                     waitForEngine, isHandheld, uiToast, withTimeout, T };
 
   /* Small UI helper used by the invoice screen / WhatsApp picker */
   window.openInvoicePdfMenu = function (orderId) {

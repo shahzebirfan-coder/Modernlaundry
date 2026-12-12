@@ -47,11 +47,13 @@ function getGreeting() {
 }
 
 /* ====== Toasts ====== */
-function toast(msg, type='success') {
+function toast(msg, type='success', ms) {
   const div = el(`<div class="toast ${type}">${escapeHtml(msg)}</div>`);
   $('#toast-container').appendChild(div);
-  setTimeout(() => { div.style.opacity = '0'; div.style.transform = 'translateX(100%)'; div.style.transition = '.2s'; }, 2200);
-  setTimeout(() => div.remove(), 2500);
+  /* ms: lamba message (error / "PDF me 📎 attach karein") ke liye zyada waqt */
+  const hold = Math.max(1400, +ms || 2600);
+  setTimeout(() => { div.style.opacity = '0'; div.style.transform = 'translateX(100%)'; div.style.transition = '.2s'; }, hold);
+  setTimeout(() => div.remove(), hold + 300);
 }
 
 /* ====== Modal ======

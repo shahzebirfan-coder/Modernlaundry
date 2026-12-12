@@ -121,6 +121,9 @@ function openWhatsAppStatusDialog(orderId, status) {
       </div>
     </div>
 
+    <!-- live progress: user ko pata rahe ke kaam ho raha hai (stuck ka ehsaas na ho) -->
+    <div id="waPdfProg" style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px;margin-bottom:12px;"></div>
+
     <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:12px;">
       <input type="checkbox" id="waDontAsk"/> Don't ask again for status changes today
     </label>
@@ -129,6 +132,7 @@ function openWhatsAppStatusDialog(orderId, status) {
       <button class="btn btn-ghost" onclick="closeModal()">Skip</button>
       <button class="btn btn-secondary" id="copyWaBtn">📋 Copy</button>
       <button class="btn btn-secondary" id="sendWaBtn">📱 Message Only</button>
+      <button class="btn btn-secondary" id="waOnlyPdf" title="PDF sirf download karein (WhatsApp baad me bhejein)">⬇️ Only PDF</button>
       <button class="btn btn-success btn-lg" id="sendWaPdfBtn" style="padding:14px 24px;font-size:15px;">📄📱 Send WhatsApp + PDF</button>
     </div>
   `, { large: true, onOpen(m) {
@@ -173,7 +177,25 @@ function openWhatsAppStatusDialog(orderId, status) {
       closeModal();
     };
 
-    /* PDF ke sath — client ki requirement (professional colour copy) */
+    /* Pakka raasta: sirf PDF download (WhatsApp/share par depend nahi) */
+    const onlyPdf = $('#waOnlyPdf', m);
+    if (onlyPdf) onlyPdf.onclick = () => {
+      if (!(window.MDC_PDF && window.MDC_PDF.downloadInvoicePdf)) { toast('PDF engine load nahi hua', 'error'); return; }
+      const label = onlyPdf.textContent;
+      onlyPdf.disabled = true; onlyPdf.textContent = '⏳…';
+      setTimeout(() => {
+        try {
+          const f = window.MDC_PDF.downloadInvoicePdf(o);
+          if (f) toast('PDF save: ' + f + ' — WhatsApp me 📎 se attach karein', 'success', 9000);
+          else toast('PDF nahi ban saki', 'error', 8000);
+        } catch (e) { toast('PDF nahi ban saki: ' + (e.message || e), 'error', 9000); }
+        onlyPdf.disabled = false; onlyPdf.textContent = label;
+      }, 30);
+    };
+
+    /* PDF ke sath — client ki requirement (professional colour copy)
+       BUG FIX: pehle button hamesha ke liye "⏳ PDF ban rahi hai…" par atak jata tha.
+       Ab: live progress strip, har step ka timeout, aur button hamesha wapas chalu. */
     const pdfBtn = $('#sendWaPdfBtn', m);
     if (pdfBtn) pdfBtn.onclick = async () => {
       const text = $('#waStatusMsg', m).value;
@@ -182,20 +204,37 @@ function openWhatsAppStatusDialog(orderId, status) {
         return;
       }
       const label = pdfBtn.innerHTML;
+      const prog = $('#waPdfProg', m);
+      const setStep = (pct, msg) => {
+        if (!prog) return;
+        prog.style.display = 'block';
+        prog.innerHTML = '<div style="font-size:12px;font-weight:700;margin-bottom:6px;">' + escapeHtml(msg) + '</div>' +
+          '<div style="height:6px;background:#d1fae5;border-radius:99px;overflow:hidden;">' +
+          '<div style="height:100%;width:' + Math.max(4, Math.min(100, pct || 0)) + '%;background:#25D366;transition:width .3s;"></div></div>';
+      };
+      /* safety net: chahe kuch bhi ho jaye, 100s baad button wapas chalu */
+      const unlock = () => { try { pdfBtn.disabled = false; pdfBtn.innerHTML = label; } catch (e) {} };
+      const safety = setTimeout(unlock, 100000);
       pdfBtn.disabled = true;
       pdfBtn.innerHTML = '⏳ PDF ban rahi hai…';
+      setStep(8, '⏳ Shuru…');
       let res = 'error';
       try {
-        res = await window.MDC_PDF.sendInvoicePdfOnWhatsApp(o, text);
+        res = await window.MDC_PDF.sendInvoicePdfOnWhatsApp(o, text, { onStep: setStep });
       } catch (e) {
-        toast('PDF bhejne me masla: ' + (e.message || e), 'error');
+        toast('PDF bhejne me masla: ' + (e.message || e), 'error', 8000);
       }
-      pdfBtn.disabled = false;
-      pdfBtn.innerHTML = label;
-      if (res === 'cancelled') return;
+      clearTimeout(safety);
+      unlock();
+      if (prog && res !== 'shared' && res !== 'downloaded') {
+        setTimeout(() => { try { prog.style.display = 'none'; } catch (e) {} }, 6000);
+      }
+      if (res === 'cancelled') { setStep(100, 'Share cancel kiya gaya'); return; }
       if (res === 'shared') { markSent('whatsapp-pdf'); toast('✅ PDF + message share ho gaye', 'success'); closeModal(); }
       else if (res === 'downloaded') { markSent('whatsapp-pdf'); toast('PDF save ho gayi — WhatsApp me 📎 attach karein', 'success', 8000); closeModal(); }
+      else if (res === 'downloaded-manual') { markSent('whatsapp-pdf'); toast('PDF save ho gayi — neechay diye link se WhatsApp kholein', 'warning', 9000); }
       else if (res === 'no-phone') { toast('Customer ka phone number nahi hai', 'error'); }
+      else if (res === 'error') { toast('PDF nahi ban saki — dobara koshish karein ya page refresh karein', 'error', 9000); }
     };
   }});
 }
@@ -297,6 +336,7 @@ function openWhatsAppPicker(orderId) {
       `).join('')}
     </div>
 
+    <div id="waPdfProg" style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px;margin-top:10px;"></div>
     <button class="btn btn-success btn-block" id="waPdfQuick" style="margin-top:10px;padding:14px;font-size:14px;">📄 Invoice PDF WhatsApp par bhejein</button>
     <button class="btn btn-warning btn-block" id="customBtn" style="margin-top:8px;">✏️ Write Custom Message</button>
 
@@ -309,19 +349,38 @@ function openWhatsAppPicker(orderId) {
       closeModal();
       openWhatsAppStatusDialog(orderId, status);
     });
+    /* BUG FIX (same as status dialog): koi bhi step fail hone par bhi button
+       wapas chalu hota hai + live progress dikhta hai. Kabhi stuck nahi. */
     const quickPdf = $('#waPdfQuick', m);
     if (quickPdf) quickPdf.onclick = async () => {
       if (!(window.MDC_PDF && window.MDC_PDF.sendInvoicePdfOnWhatsApp)) { toast('PDF engine load nahi hua', 'error'); return; }
+      const label = quickPdf.textContent;
+      const prog = $('#waPdfProg', m);
+      const setStep = (pct, msg) => {
+        if (!prog) return;
+        prog.style.display = 'block';
+        prog.innerHTML = '<div style="font-size:12px;font-weight:700;margin-bottom:6px;">' + escapeHtml(msg) + '</div>' +
+          '<div style="height:6px;background:#d1fae5;border-radius:99px;overflow:hidden;">' +
+          '<div style="height:100%;width:' + Math.max(4, Math.min(100, pct || 0)) + '%;background:#25D366;transition:width .3s;"></div></div>';
+      };
+      const unlock = () => { try { quickPdf.disabled = false; quickPdf.textContent = label; } catch (e) {} };
+      const safety = setTimeout(unlock, 100000);
       quickPdf.disabled = true; quickPdf.textContent = '⏳ PDF ban rahi hai…';
+      setStep(8, '⏳ Shuru…');
       const s = DB.settings();
       const txt = `Hello ${c.name || 'Customer'}, yeh aap ka invoice ${invoiceNo} hai — ${s.shopName}.
 
 Aap ka invoice PDF attach hai. Shukriya!`;
-      const res = await window.MDC_PDF.sendInvoicePdfOnWhatsApp(o, txt);
-      quickPdf.disabled = false; quickPdf.textContent = '📄 Invoice PDF WhatsApp par bhejein';
+      let res = 'error';
+      try { res = await window.MDC_PDF.sendInvoicePdfOnWhatsApp(o, txt, { onStep: setStep }); }
+      catch (e) { toast('PDF bhejne me masla: ' + (e.message || e), 'error', 8000); }
+      clearTimeout(safety);
+      unlock();
       if (res === 'shared') { toast('✅ PDF share ho gayi', 'success'); closeModal(); }
       else if (res === 'downloaded') { toast('PDF save ho gayi — WhatsApp me 📎 attach karein', 'success', 8000); closeModal(); }
+      else if (res === 'downloaded-manual') { toast('PDF save ho gayi — neechay diye link se WhatsApp kholein', 'warning', 9000); }
       else if (res === 'no-phone') toast('Phone number nahi hai', 'error');
+      else if (res === 'error') toast('PDF nahi ban saki — dobara koshish karein', 'error', 9000);
     };
 
     $('#customBtn', m).onclick = () => {
