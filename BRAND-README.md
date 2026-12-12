@@ -1703,3 +1703,51 @@ Test (`twaflow.js` case D) proof karta hai ke PDF bhejne ke baad order/customer 
 ### Client ke liye asaan alfaz
 > "PDF ab kabhi atakti nahi. Agar phone/WhatsApp share nahi hota to PDF khud download ho jati hai
 >  aur WhatsApp ka button screen par aa jata hai. Button hamesha wapas kaam karta hai."
+
+---
+
+## 22. ROOT CAUSE — "Customer ka phone number nahi hai" + PDF banti hi nahi thi (`?v=20261125.5` / sw `v69`)
+
+**Client ki nayi screenshot** (`/uploads/image-21.png`, live site `modernlaundry.vercel.app`):
+**Invoice PDF** dabate hi upar-right me do toast:
+`Customer ka phone number nahi hai` aur `Phone number nahi hai` — PDF banti hi nahi,
+progress "⏳ Shuru…" par ruk jata hai. Halanke order **INV-280 Shehroz Sab • 03102200230**
+ka phone maujood tha.
+
+### Asal wajah (1 line)
+`db.js` me **`const DB = {…}`** hai — JavaScript me top-level `const` **`window` par nahi jata**.
+`invoice-pdf.js` har jagah **`window.DB`** use karta tha → **`undefined`** → har dafa `TypeError`.
+
+```js
+const c = (window.DB && window.DB.get('customers', order.customerId)) || {};   // window.DB = undefined
+if (!c.phone) return 'no-phone';            // ⬅ is liye GHALAT message
+...
+const built = buildInvoicePdf(order);       // andar bhi window.DB → PDF crash
+```
+
+Nateeja: phone **tha** magar code usay dhoond hi nahi pa raha tha.
+
+### Fix
+1. `db.js` ke aakhir me: **`window.DB = DB`** (ek hi jagah, koi logic change nahi).
+   Isi tarah `app.js` me **`window.app = app`** — `guard.js` / `notifications.js` bhi `window.app`
+   par bharosa karte the (security soft-lock aur auto badge refresh ke liye).
+2. `invoice-pdf.js` ka har `window.DB` hata kar ek safe accessor **`DBref()`**
+   (pehle lexical `DB`, warna `window.DB`) — purani/orange cache wale build par bhi kaam karega.
+3. `sendInvoicePdfOnWhatsApp` me DB na milne par saaf message:
+   *"App data load nahi hua — page refresh karein"* (chhupa hua crash nahi).
+
+### Sab se ahem sabaq — test ka flaw
+Pichla suite (`twhatsapppdf.js`) khud `window.DB = DB` **inject** kar deta tha —
+is liye asli bug pakra nahi gaya. Naya **`tprodwiring.js`** ab `index.html` ke
+**63 asli scripts, asli order me**, bina kuch inject kiye load karta hai aur check karta hai:
+- har `window.X` jo app bina guard ke use karta hai — mojood hai ya nahi (Risk: ReferenceError)
+- **window.DB / window.app / window.toast / MDC_PDF** ka mojood hona
+- client ka asli case: **INV-280 Shehroz Sab → PDF WhatsApp** — phone mila? PDF bani? `wa.me` link?
+- PDF menu (`openInvoicePdfMenu`) crash nahi karta
+- data safety: total / due / items / rate / phone bilkul intact
+
+Natija: **`tprodwiring.js` → 20 ✓** (naya), `twhatsapppdf` 32 ✓, `twaflow` 24 ✓, `twapdf` 23 ✓.
+
+### Client ke liye
+> "Yeh bug aap ke data ka masla nahi tha — app ka PDF module customer ko dhoond hi nahi raha tha.
+>  Ab phone number theek milta hai, PDF banti hai aur WhatsApp chat khulti hai."
