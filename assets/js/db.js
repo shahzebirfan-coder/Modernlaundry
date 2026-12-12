@@ -1156,3 +1156,10 @@ function brandLogoHTML(size = 40, rounded = true) {
   }
   return `<div class="logo" style="width:${size}px;height:${size}px;border-radius:${radius}px;background:linear-gradient(135deg,#0b3f80,#0e9ad2);display:flex;align-items:center;justify-content:center;color:#fff;font-size:${Math.round(size*0.55)}px;box-shadow:0 8px 22px rgba(79,124,255,0.35);">${s.logo||'🧺'}</div>`;
 }
+
+/* ============================================================
+   Global exposure — `DB` top-level `const` hai (file-scope), is liye
+   `window.DB` undefined tha. Kuch modules (PDF, legacy snippets) window.DB
+   par bharosa karte hain → unhe yahan se milta hai. (v20261125.5)
+   ============================================================ */
+try { window.DB = DB; } catch (e) {}

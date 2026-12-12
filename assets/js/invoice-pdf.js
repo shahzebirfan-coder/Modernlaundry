@@ -15,6 +15,23 @@
 (function () {
   'use strict';
 
+  /* ============================================================
+     BUG FIX (client screenshot: "Customer ka phone number nahi hai" +
+     "Phone number nahi hai" toast, PDF banti hi nahi)
+     ------------------------------------------------------------
+     Wajah: app me DB top-level `const DB` hai — woh WINDOW par nahi hota.
+     Is file me har jagah `window.DB...` likha tha → har dafa
+     TypeError: Cannot read properties of null/undefined.
+       • phone check crash  → "Customer ka phone number nahi hai" (ghalat)
+       • PDF build crash    → PDF kabhi banti hi nahi
+     Ab ek hi jagah se DB milta hai (window.DB ho to woh, warna lexical DB).
+     ============================================================ */
+  function DBref() {
+    try { if (typeof DB !== 'undefined' && DB) return DB; } catch (e) {}
+    try { if (window.DB) return window.DB; } catch (e) {}
+    return null;
+  }
+
   function money(v) {
     const n = Math.round(+(v) || 0);
     return (typeof window.fmtMoney === 'function') ? window.fmtMoney(n) : ('Rs. ' + n);
@@ -68,7 +85,7 @@
     const doc = getDoc();
     if (!doc) throw new Error('PDF engine load nahi hua (jspdf.umd.min.js missing)');
 
-    const DB = window.DB;
+    const DB = DBref();
     const s = (DB && DB.settings) ? DB.settings() : {};
     const c = (DB && DB.get) ? (DB.get('customers', order.customerId) || {}) : {};
     const inv = (DB && DB.invoiceLabel) ? DB.invoiceLabel(order) : (order.invoiceNo || order.id);
@@ -310,7 +327,7 @@
         await navigator.share({
           files: [file],
           title: built.fileName,
-          text: 'Invoice ' + (order.invoiceNo || '') + ' — ' + (window.DB.settings().shopName || '')
+          text: 'Invoice ' + (order.invoiceNo || '') + ' — ' + ((DBref() && DBref().settings().shopName) || '')
         });
         return 'shared';
       } catch (e) {
@@ -340,15 +357,16 @@
   /* WhatsApp ke liye chhota, professional message (PDF ke sath) */
   function defaultPdfCaption(order) {
     try {
-      const s = window.DB.settings();
-      const c = window.DB.get('customers', order.customerId) || {};
-      const inv = window.DB.invoiceLabel(order);
-      const pcs = (window.DB.orderPieces ? window.DB.orderPieces(order) : 0);
+      const db = DBref();
+      const s = db.settings();
+      const c = db.get('customers', order.customerId) || {};
+      const inv = db.invoiceLabel(order);
+      const pcs = (db.orderPieces ? db.orderPieces(order) : 0);
       return `*${s.shopName}*\nHello ${c.name || 'Customer'}, aap ka invoice *${inv}* tayyar hai.\n\n` +
              `Pieces: ${pcs}\nAmount: ${money(order.total)}\nDelivery: ${dmy(order.deliveryDate)}\n\n` +
              `Invoice PDF attach hai. Shukriya! 🧺\n📞 ${s.phone || ''}`;
     } catch (e) {
-      return 'Invoice ' + (order.invoiceNo || '') + ' — ' + ((window.DB && window.DB.settings().shopName) || '');
+      return 'Invoice ' + (order.invoiceNo || '') + ' — ' + ((DBref() && DBref().settings().shopName) || '');
     }
   }
 
@@ -475,7 +493,9 @@
     opts = opts || {};
     const onStep = typeof opts.onStep === 'function' ? opts.onStep : function () {};
 
-    const c = (window.DB && window.DB.get('customers', order.customerId)) || {};
+    const db = DBref();
+    if (!db) { uiToast('App data load nahi hua — page refresh karein', 'error'); return 'error'; }
+    const c = db.get('customers', order.customerId) || {};
     if (!c.phone) { uiToast('Customer ka phone number nahi hai', 'error'); return 'no-phone'; }
 
     const text = messageText || defaultPdfCaption(order);
@@ -563,12 +583,14 @@
 
   /* Small UI helper used by the invoice screen / WhatsApp picker */
   window.openInvoicePdfMenu = function (orderId) {
-    const order = window.DB.get('orders', orderId);
+    const db = DBref();
+    if (!db) return;
+    const order = db.get('orders', orderId);
     if (!order) return;
-    const c = window.DB.get('customers', order.customerId) || {};
+    const c = db.get('customers', order.customerId) || {};
     const html = `
       <h3>📄 Invoice PDF</h3>
-      <p class="sub">${window.DB.invoiceLabel(order)} • ${String(c.name || 'Walk-in')} • ${money(order.total)}</p>
+      <p class="sub">${db.invoiceLabel(order)} • ${String(c.name || 'Walk-in')} • ${money(order.total)}</p>
       <div style="display:grid;gap:10px;">
         <button class="btn btn-success btn-block" id="pdfShare">📤 Share PDF (WhatsApp)</button>
         <button class="btn btn-primary btn-block" id="pdfCopy">🖨️ Print 2nd copy</button>

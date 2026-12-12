@@ -202,3 +202,6 @@ window.addEventListener('hashchange', () => {
     app.go(hash);
   }
 });
+
+/* `app` bhi top-level const hai — window.app chahiye (guard.js / notifications.js) */
+try { window.app = app; } catch (e) {}
