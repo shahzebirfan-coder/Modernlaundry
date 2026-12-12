@@ -1778,3 +1778,16 @@ html[data-theme="dark"] .modal-x { background: var(--surface-alt); color: var(--
   .modal-discard { flex-direction: column; align-items: stretch; margin: 16px -16px -20px; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
   .modal-discard-actions { justify-content: flex-end; }
 }
+
+/* ===================== POS DRAFT PILL =====================
+   Client: "booking ke doran refresh se cart khatam ho jata hai" —
+   ab cart mehfooz hai, aur yeh chhota green chip bata deta hai. */
+.pos-draft-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10.5px; font-weight: 800; letter-spacing: .2px;
+  color: #047857; background: #d1fae5; border: 1px solid #6ee7b7;
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  animation: draftpop .25s ease;
+}
+@keyframes draftpop { from { transform: scale(.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (max-width: 600px) { .pos-draft-pill { font-size: 9.5px; padding: 2px 6px; } }

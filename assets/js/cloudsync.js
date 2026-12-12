@@ -1074,7 +1074,7 @@ async function enableCloudSyncQuick(shopId) {
     CLOUD._initialMergeDone = true;
     if (typeof logAction === 'function') logAction('cloud.enable', CLOUD.getShopId());
     toast2('✅ Cloud Sync ON — sab devices ab sync honge', 'success');
-    setTimeout(() => location.reload(), 1200);
+    safeReload(1200, 'cloud-enable');
     return true;
   } catch (e) {
     console.warn('[CloudSync] quick connect failed', e);
@@ -1098,7 +1098,7 @@ async function reconnectCloudSync() {
     await CLOUD.push();
     await CLOUD.listen();
     if (typeof toast === 'function') toast('✅ Cloud sync re-enabled!', 'success');
-    setTimeout(() => location.reload(), 1000);
+    safeReload(1000, 'reconnect');
   } catch (e) {
     if (typeof toast === 'function') toast('Failed: ' + e.message, 'error');
   }
@@ -1381,6 +1381,25 @@ if (typeof window !== 'undefined') {
 function userIsBusyTyping() {
   try {
     if (typeof document === 'undefined') return false;
+    /* ============================================================
+       BOOKING CHAL RAHI HAI? (client: "order book karte waqt refresh ho kar
+       saari booking hat jati hai")
+       POS par cart bhara ho ya draft me kuch ho → page bilkul refresh na karein.
+       Cloud ka data background me merge ho chuka hota hai; screen agle
+       navigation par khud naya data dikha dega.
+       ============================================================ */
+    try {
+      if (window.POS_DRAFT && typeof window.POS_DRAFT.hasUnsavedWork === 'function'
+          && window.POS_DRAFT.hasUnsavedWork()) return true;
+    } catch (e) {}
+    try {
+      if (typeof posState !== 'undefined' && posState && (posState.cart || []).length) return true;
+    } catch (e) {}
+    /* POS screen khuli hai aur booking form / payment modal khula hai */
+    try {
+      if (typeof app !== 'undefined' && app.current === 'pos' &&
+          document.querySelector('#bookingForm, #paymentForm, .modal')) return true;
+    } catch (e) {}
     /* koi modal khula hai? (Add Expense modal, booking, payment...) */
     const modals = Array.from(document.querySelectorAll('.modal, #modal-root > *'))
       .filter(el => el && el.offsetParent !== null && el.getBoundingClientRect().height > 40);
@@ -1396,14 +1415,50 @@ function userIsBusyTyping() {
     return false;
   } catch (e) { return false; }
 }
+
+/* ============================================================
+   SAFE RELOAD — booking/form chal rahi ho to reload na karein
+   ------------------------------------------------------------
+   Cloud enable/merge/force-pull ke baad page reload hota hai. Lekin agar
+   cashier ne POS par cart bhara hua hai to reload = booking khatam.
+   Ab: booking ho to reload ki bajaye "sab mehfooz hai" toast + nav par naya data.
+   ============================================================ */
+function safeReload(delay, reason) {
+  setTimeout(() => {
+    let busy = false;
+    try { busy = (typeof userIsBusyTyping === 'function') && userIsBusyTyping(); } catch (e) {}
+    if (busy) {
+      if (typeof toast === 'function') {
+        toast('💾 Aap ki booking draft me mehfooz hai — reload nahi kiya. Agli screen par naya data dikhega.', 'success', 8000);
+      }
+      window._reloadSkippedForBooking = (window._reloadSkippedForBooking || 0) + 1;
+      try {
+        if (typeof app !== 'undefined' && app.current) app.go(app.current);
+      } catch (e) {}
+      return;
+    }
+    /* test / embedded wrapper ke liye hook (normal browser me yahi reload chalta hai) */
+    if (typeof window.__mdcReload === 'function') { try { window.__mdcReload(); return; } catch (e) {} }
+    location.reload();
+  }, delay || 1000);
+}
+window.safeReload = safeReload;
+
 let _softRefreshShown = 0;
 function maybeRefreshPage(delay) {
   setTimeout(() => {
     if (typeof app === 'undefined' || !app.current) return;
     if (userIsBusyTyping()) {
+      /* booking / form chal rahi hai — refresh ROK diya (data merge ho chuka hai) */
+      window._lastRefreshHoldAt = Date.now();
       if (Date.now() - _softRefreshShown > 20000) {
         _softRefreshShown = Date.now();
-        if (typeof toast === 'function') toast('☁️ Naya data aa gaya — ye form save karte hi dikhega', 'success');
+        if (typeof toast === 'function') {
+          const booking = (window.POS_DRAFT && window.POS_DRAFT.hasUnsavedWork && window.POS_DRAFT.hasUnsavedWork());
+          toast(booking
+            ? '☁️ Naya data aa gaya — aap ki booking safe hai, page refresh nahi hua'
+            : '☁️ Naya data aa gaya — ye form save karte hi dikhega', 'success', 6000);
+        }
       }
       return;
     }
@@ -1543,7 +1598,7 @@ function openCloudSyncManager(opts) {
         if (typeof logAction === 'function') logAction('cloud.enable', shop);
         log('✅ Connected! 3 second mein page reload hoga…', 'success');
         if (typeof toast === 'function') toast('✅ Cloud Sync ON — data cloud par mehfooz', 'success');
-        setTimeout(() => location.reload(), 1800);
+        safeReload(1800, 'cloud-wizard');
       } catch(e) {
         CLOUD.setEnabled(false);
         const raw = String(e && e.message || e);
@@ -1626,7 +1681,7 @@ function openCloudSyncManager(opts) {
         await CLOUD.pullAndMerge();
         await CLOUD.push();
         log('✅ Merge complete. Reloading...','success');
-        setTimeout(() => location.reload(), 1000);
+        safeReload(1000, 'merge-now');
       } catch(e) { log('❌ ' + e.message, 'error'); }
     });
 
@@ -1643,7 +1698,7 @@ function openCloudSyncManager(opts) {
           if (!remote) { log('No data in cloud yet','error'); return; }
           DB._data = remote; DB.save();
           toast('Pulled from cloud. Reloading...','success');
-          setTimeout(() => location.reload(), 1000);
+          safeReload(1000, 'force-pull');
         } catch(e) { log('❌ ' + e.message, 'error'); }
       });
     });

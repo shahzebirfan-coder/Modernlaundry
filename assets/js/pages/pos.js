@@ -9,6 +9,9 @@ let posState = {
   activeCategory: 'all',
   search: ''
 };
+/* `posState` top-level `let` hai — draft module (pos-draft.js) ke liye window par
+   bhi rakh dete hain, warna booking draft save/restore kaam nahi karta. */
+try { window.posState = posState; } catch (e) {}
 
 function renderPOS() {
   const content = `
@@ -36,6 +39,7 @@ function renderPOS() {
       <div class="pos-cart">
         <div class="cart-header">
           <h3>🛒 ${t('pos.currentSale')}</h3>
+          <span id="posDraftPill" class="pos-draft-pill" style="display:none;">💾 Draft mehfooz</span>
           <button class="btn btn-ghost btn-sm" id="clearCart">${t('pos.clear')}</button>
         </div>
         <div class="cart-customer">
@@ -60,16 +64,49 @@ function renderPOS() {
   $('#app').innerHTML = renderLayout('pos', content);
   bindLayout();
 
+  /* ============================================================
+     DRAFT WAPAS (client: "refresh hone se saari booking hat jati hai")
+     Cloud sync ki wajah se page reload ho jaye to bhi cart / customer /
+     discount / delivery charge waise hi milte hain. Yeh restore SAATH
+     render se pehle chalta hai, is liye pehli hi nazar me sab mojood.
+     ============================================================ */
+  let restoredDraft = null;
+  try {
+    if (window.POS_DRAFT) restoredDraft = window.POS_DRAFT.restore();
+  } catch (e) { console.warn('[pos] draft restore skip', e); }
+
   renderQuickPicks();
   renderPosCats();
   renderPosGrid();
   renderCart();
 
+  if (restoredDraft && restoredDraft.cart && restoredDraft.cart.length) {
+    const n = restoredDraft.cart.length;
+    const pcs = restoredDraft.cart.reduce((a, i) => a + (i.qty || 0), 0);
+    toast('💾 Pichli booking wapas mil gayi — ' + n + ' item, ' + pcs + ' qty', 'success', 7000);
+    if (restoredDraft.removed && restoredDraft.removed.length) {
+      toast('⚠️ ' + restoredDraft.removed.length + ' item ab products me nahi hain — hata diye gaye', 'warning', 7000);
+    }
+  }
+  if (window.updatePosDraftPill) window.updatePosDraftPill();
+
   const qpEdit = $('#qpEditBtn');
   if (qpEdit) qpEdit.onclick = openQuickPickEditor;
 
   $('#posSearch').oninput = (e) => { posState.search = e.target.value; renderPosGrid(); };
-  $('#clearCart').onclick = () => { posState.cart = []; posState.discountValue = 0; renderCart(); };
+  $('#clearCart').onclick = () => {
+    /* cart khali karne se pehle pooch (galti se draft zaya na ho) */
+    const had = (posState.cart || []).length;
+    const doClear = () => {
+      posState.cart = []; posState.discountValue = 0; posState.deliveryCharge = 0; posState.prevBalance = 0;
+      posState.customerId = 'cu1';
+      if (window.POS_DRAFT) window.POS_DRAFT.clear();
+      renderCart();
+      if (window.updatePosDraftPill) window.updatePosDraftPill();
+    };
+    if (had && typeof confirmDialog === 'function') confirmDialog('Cart khali karein? (' + had + ' item hat jayenge)', doClear);
+    else doClear();
+  };
   $('#chooseCustBtn').onclick = openCustomerPicker;
 
   // Mobile: tap cart header to collapse/expand
@@ -349,6 +386,8 @@ function paintPrevBalanceAlert() {
 
 function renderCart() {
   const items = posState.cart;
+  /* har render = state badla → draft foran save (debounced) */
+  try { if (window.POS_DRAFT) window.POS_DRAFT.save(); } catch (e) {}
   const cust = DB.get('customers', posState.customerId);
   
   // Loyalty expiry check
@@ -559,7 +598,7 @@ function renderCart() {
     easyNumber(dInp, {
       min: 0,
       max: () => (posState.discountType === 'percent' ? 100 : Infinity),
-      onChange: (v) => { posState.discountValue = v; paintMoney(calcCartTotals()); }
+      onChange: (v) => { posState.discountValue = v; if (window.POS_DRAFT) window.POS_DRAFT.save(); paintMoney(calcCartTotals()); }
     });
     /* --- quick discount chips --- */
     $$('[data-disc]').forEach(b => b.onclick = () => {
@@ -577,7 +616,7 @@ function renderCart() {
       easyNumber(dc, {
         min: () => Math.max(0, +(DB.settings().deliveryChargeMin || 0)),
         max: () => { const st = DB.settings(); return Math.max(+(st.deliveryChargeMin || 0), +(st.deliveryChargeMax || 5000)); },
-        onChange: (v) => { posState.deliveryCharge = v; paintMoney(calcCartTotals()); }
+        onChange: (v) => { posState.deliveryCharge = v; if (window.POS_DRAFT) window.POS_DRAFT.save(); paintMoney(calcCartTotals()); }
       });
     }
     /* --- purana baqi (typed by staff) --- */
@@ -585,7 +624,7 @@ function renderCart() {
     if (pb) {
       easyNumber(pb, {
         min: 0,
-        onChange: (v) => { posState.prevBalance = v; paintMoney(calcCartTotals()); if ($('#prevBalHint')) $('#prevBalHint').style.display = v > 0 ? 'block' : 'none'; }
+        onChange: (v) => { posState.prevBalance = v; if (window.POS_DRAFT) window.POS_DRAFT.save(); paintMoney(calcCartTotals()); if ($('#prevBalHint')) $('#prevBalHint').style.display = v > 0 ? 'block' : 'none'; }
       });
     }
     $('#checkoutBtn').onclick = openBookingForm;
@@ -1278,6 +1317,7 @@ function openPaymentDialog(orderMeta) {
         } catch(e) { console.warn('Inventory auto-deduct failed:', e); }
       }
       posState.cart = []; posState.discountValue = 0; posState.deliveryCharge = 0; posState.customerId = 'cu1'; posState.prevBalance = 0;
+      try { if (window.POS_DRAFT) window.POS_DRAFT.clear(); } catch (e) {}
       closeModal();
       toast('Order booked successfully!', 'success');
       openInvoice(saved.id);
