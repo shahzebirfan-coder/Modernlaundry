@@ -1843,3 +1843,52 @@ WhatsApp Web automation ya unofficial API use karta hai (account ban ka khatra +
 > "Chat window + PDF attached: **share sheet** wala raasta sab se qareeb hai — Windows/phone par
 >  WhatsApp chunein, chat chunein, bas **Send**. Agar bilkul bina kisi click ke chahiye to
 >  WhatsApp Cloud API (§23) — us me window hi nahi khulti, PDF khud chali jati hai."
+
+---
+
+## 25. Booking ke doran refresh — cart khatam nahi hota (`?v=20261125.8` / sw `v72`)
+
+**Client (screenshot):** *"Order book karte waqt zyada waqt lagta hai — cloud se sync ki wajah se
+page auto refresh hota hai aur saari booking wapas hat jati hai. Dobara booking karna mushkil hota hai."*
+
+### Wajah (code se)
+`cloudsync.js` me cloud se naya data aate hi `maybeRefreshPage()` chalta tha → `app.go('pos')` →
+**POS ka `posState` (cart) memory me tha, is liye khaali ho jata tha.** Guard sirf "modal/typing" dekhta
+tha; cart bhara hona guard me shumar nahi hota tha.
+
+### Fix — 3 layer (defence in depth)
+**1. Draft autosave (`assets/js/pos-draft.js`, naya)**
+- cart, customer, discount, delivery charge, purana baqi, search — sab `localStorage` me (debounced 250ms).
+- Page refresh / crash / power cut ke baad **waisa hi** wapas: toast *"💾 Pichli booking wapas mil gayi — 2 item, 3 qty"*.
+- Cart header me chhota green chip: **"💾 Draft mehfooz"**.
+- Booking mukammal → draft khud saaf. Cart clear → confirm poochta hai (galti se draft zaya na ho).
+
+**2. Refresh guard (`cloudsync.js`)**
+- `userIsBusyTyping()` ab yeh bhi dekhta hai: POS cart bhara hai / draft maujood hai / booking form khula hai.
+- Aisa ho to **reload bilkul nahi hota** — sirf toast: *"☁️ Naya data aa gaya — aap ki booking safe hai, page refresh nahi hua"*.
+- Cloud ka data background me merge ho chuka hota hai, agli navigation par naya data khud dikhta hai.
+
+**3. `safeReload()` (naya)**
+- Cloud ON / reconnect / Merge Now / Force Pull / wizard — ye 5 jagah `location.reload()` seedha chalta tha.
+  Ab booking chal rahi ho to reload skip + toast *"💾 Aap ki booking draft me mehfooz hai"*.
+
+### Chhoti magar ahem baatein
+- Purana **rate barqarar**: restore ke waqt product ka naya rate nahi lagta — cashier ne jo rate dekha tha wohi bill hota hai.
+- **Delete ho chuka product** cart se hata diya jata hai + warning toast (crash nahi).
+- **Customer delete** ho gaya → walk-in par shift (crash nahi).
+- **12 ghante** se purana draft ignore (kal ki adhoori booking aaj ghalti se na aa jaye).
+- `posState` aur `window.posState` — top-level `let` window par nahi hota (wahi `window.DB` wala sabaq), is liye explicitly expose kiya.
+
+### Data safety
+Draft sirf `localStorage` (`mdc_pos_draft_v1`) me hai — **DB tables, orders, cloud data bilkul nahi chhuye**.
+Test proof: `tposdraft.js` case I.
+
+### Tests
+`tposdraft.js` (naya) — **31 ✓**: autosave, refresh ke baad restore, khali cart, 12-ghante expiry,
+delete product + rate lock, booking ke baad clear, guard, safeReload (busy → no reload / free → reload), data safety.
++ `tprodwiring` 24 ✓ · `twhatsapppdf` 40 ✓ · `twacloud` 48 ✓ · `twaflow` 24 ✓ · `twapdf` 23 ✓ · `tvendorinv` 32 ✓ ·
+`tposlip` 30 ✓ · `tautofit` 37 ✓ · `tprintpages` 32 ✓ · `thealth` 17 ✓ · `tsyncguard` 14 ✓ · `tpieces` 35 ✓ · `tpdf` 24 ✓ · `tquickpicks` 29 ✓
+
+### Client ke liye
+> "Ab booking ke doran page apne aap refresh nahi hoga. Agar kabhi ho bhi jaye (bijli, browser band),
+>  cart, customer, discount — sab wapas mil jayega. Neeche chhota '💾 Draft mehfooz' chip bhi dikhta hai."
