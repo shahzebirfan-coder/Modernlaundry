@@ -1644,3 +1644,62 @@ Client: *"custom date, weekly, 15 days wagera ka print nikalna ho Purchase Order
 **Preview:** `preview/vendor-invoice-thermal-preview.html` (weekly / 15-din / custom, side by side).
 
 Version: `?v=20261125.3`, sw `modern-dry-cleaners-pos-v67`.
+
+---
+
+## 21. BUG FIX — "PDF ban rahi hai…" par button atka reh jata tha (`?v=20261125.4` / sw `v68`)
+
+**Client ki report:** WhatsApp dialog me **Send WhatsApp + PDF** dabane par button
+"⏳ PDF ban rahi hai…" par **hamesha ke liye** ruk jata tha — PDF na banti thi, na koi error aata tha.
+(Screenshot: `/uploads/image-20.png`)
+
+### Asal wajah (code parh kar pakri)
+`invoice-pdf.js` me purana flow yeh tha:
+
+```js
+if (built.file && navigator.canShare && navigator.canShare({ files: [built.file] })) {
+  await navigator.share({ files: [built.file], ... });   // ⬅ yahan sab latak jata tha
+  return 'shared';
+}
+```
+
+- **Web Share sheet kabhi resolve/reject nahi karti** — iOS in-app browser, Android WebView,
+  ya PC par (jahan share support bhi ho par sheet na khule) me yeh promise **hamesha pending** reh jati hai.
+- `await` khatam na hone ki wajah se `whatsapp.js` ka
+  `pdfBtn.disabled = false; pdfBtn.innerHTML = label;` **kabhi chalta hi nahi tha**
+  → button permanently disabled + "PDF ban rahi hai…" + **koi toast nahi** = app hang lagta tha.
+- PC par bhi share path try hota tha — wahan share sheet latakna aam baat hai.
+
+### Fix (4 layer, defence in depth)
+1. **PC par Web Share band** — `isHandheld()` (userAgent + maxTouchPoints + width). PC = seedha
+   PDF download + WhatsApp chat. Share sheet sirf phone/tablet par.
+2. **Har step par timeout** — `withTimeout()`: engine 14s, PDF build 20s, share 90s.
+   Koi bhi step latke to aage badh jata hai, kabhi endless "ban rahi hai" nahi.
+3. **Button ka safety unlock** — status dialog aur picker dono me 100s ka `setTimeout(unlock)`;
+   plus har `return` path (`shared/cancelled/downloaded/error`) par button wapas chalu.
+4. **Live progress strip** — `#waPdfProg`: "PDF engine tayyar… → Invoice PDF ban rahi hai… → Share sheet…"
+   green progress bar ke sath. Purana toast() `ms` argument ignore karta tha — ab support karta hai
+   (error / "📎 attach karein" wale message 8–9 second dikhte hain).
+
+### Naye safety valves
+- **⬇️ Only PDF** button (status dialog me) — share/WhatsApp par depend nahi, seedha download.
+  Client jab sirf PDF chahta ho ya WhatsApp block ho.
+- **Popup block** → `downloaded-manual`: PDF save hoti hai aur screen par **asli WhatsApp link**
+  (`wa.me/92…`) ka button aata hai (koi dead end nahi).
+- PDF engine der se load ho to `waitForEngine()` 12s tak intizar karta hai (slow internet / pehli dafa).
+
+### Tests
+| File | Kya check karta hai | Result |
+|---|---|---|
+| `twhatsapppdf.js` (naya) | PC/phone flow, share cancel, **hanging share**, share blocked, jspdf missing, build throw, popup block, no-phone, PDF bytes | **32 ✓** |
+| `twaflow.js` (naya) | asli UI: dialog kholna → button click → **button wapas chalu**, progress strip, "Only PDF", toast duration, **DB data intact** | **24 ✓** |
+| `twapdf.js` | purana WhatsApp+PDF suite (naye guard ke sath update) | PASS |
+| `tpdf / tprintsize / tprintfix / tprintiframe / tinvoices / tquickpicks / tpriv / tpieces / tvendorinv / tposlip / tautofit / tprintpages / thealth / tsyncguard` | regression | sab green |
+
+**Data safety:** is fix me `db.js`, storage keys aur Firebase/cloud layer ko haath nahi lagaya.
+Test (`twaflow.js` case D) proof karta hai ke PDF bhejne ke baad order/customer ka
+**total, due, items, rate** bilkul waisa hi rehta hai — sirf `whatsappLog` (audit) barhta hai.
+
+### Client ke liye asaan alfaz
+> "PDF ab kabhi atakti nahi. Agar phone/WhatsApp share nahi hota to PDF khud download ho jati hai
+>  aur WhatsApp ka button screen par aa jata hai. Button hamesha wapas kaam karta hai."
