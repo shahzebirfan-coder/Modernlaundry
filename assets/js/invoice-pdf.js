@@ -90,10 +90,8 @@
     const c = (DB && DB.get) ? (DB.get('customers', order.customerId) || {}) : {};
     const inv = (DB && DB.invoiceLabel) ? DB.invoiceLabel(order) : (order.invoiceNo || order.id);
     const items = order.items || [];
-    /* ASLI pieces (Suit 3 Pcs × 2 = 6) */
-    const pcs = (DB && typeof DB.orderPieces === 'function')
-      ? DB.orderPieces(order)
-      : items.reduce((a, i) => a + (+i.qty || 0), 0);
+    /* Receipt count = sum of displayed line quantities; inventory physical pieces unchanged. */
+    const pcs = items.reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
 
     const W = 80, M = 4;
     let y = 8;
@@ -164,14 +162,14 @@
       doc.text('#' + inv, W / 2, y + 12.6, { align: 'center' });
       y += boxH + 3;
 
-      /* ===== PIECES + PACKAGING — dono bare aur saaf ===== */
+      /* ===== TOTAL QTY + PACKAGING — dono bare aur saaf ===== */
       const packLabel = ({ hanger: 'HANGER', fold: 'FOLD', both: 'MIXED' })[String(order.deliveryType || 'hanger').toLowerCase()] || 'HANGER';
       const bxW = (W - 2 * M - 3) / 2;
       doc.setLineWidth(0.4);
       doc.roundedRect(M, y - 2, bxW, 13, 1.2, 1.2, 'S');
       doc.roundedRect(M + bxW + 3, y - 2, bxW, 13, 1.2, 1.2, 'S');
       doc.setFont('helvetica', 'bold'); doc.setFontSize(5.4);
-      doc.text('PIECES', M + bxW / 2, y + 2, { align: 'center' });
+      doc.text('TOTAL QTY', M + bxW / 2, y + 2, { align: 'center' });
       doc.text('PACKAGING', M + bxW + 3 + bxW / 2, y + 2, { align: 'center' });
       doc.setFontSize(13);
       doc.text(String(pcs), M + bxW / 2, y + 9, { align: 'center' });
