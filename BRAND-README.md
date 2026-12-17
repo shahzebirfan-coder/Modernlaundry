@@ -1892,3 +1892,14 @@ delete product + rate lock, booking ke baad clear, guard, safeReload (busy → n
 ### Client ke liye
 > "Ab booking ke doran page apne aap refresh nahi hoga. Agar kabhi ho bhi jaye (bijli, browser band),
 >  cart, customer, discount — sab wapas mil jayega. Neeche chhota '💾 Draft mehfooz' chip bhi dikhta hai."
+
+---
+
+## 26. Invoice quantity correction (`?v=20261125.9` / sw `v73`)
+
+Client screenshot **INV-226**: Kurta 8 + Shalwar/Pajama 8 + Shirt 1 + Dress Pant 2 = **19 quantities**. Upar “PIECES 35” is liye tha ke invoice `DB.orderPieces()` laga raha tha: Kurta aur Shalwar ko 2 physical pieces/unit samajh kar 16+16+1+2 = 35. Client ne confirm kiya ke invoice par **19** chahiye.
+
+- Customer copy, office copy (preview + print) aur downloadable/WhatsApp PDF: label **TOTAL QTY**, number `sum(item.qty)`.
+- Default WhatsApp invoice text ka label bhi **Total Qty**; `{pcs}` variable ab printed invoice count se match karta hai (purane custom templates ko nahi badla).
+- **Inventory/physical-piece calculation `DB.orderPieces()`, saved orders, product settings, cloud storage aur B2B challan untouched.** Kisi historical order ko edit nahi kiya.
+- Test: `tinvoiceqty.js` actual `openInvoice()` render + PDF doc text; sample 35 physical vs 19 printed quantity, both copies. `tpieces.js` updated to distinguish invoice quantity from inventory physical pieces; print/PDF suites passed.
