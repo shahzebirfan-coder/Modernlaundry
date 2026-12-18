@@ -1903,3 +1903,11 @@ Client screenshot **INV-226**: Kurta 8 + Shalwar/Pajama 8 + Shirt 1 + Dress Pant
 - Default WhatsApp invoice text ka label bhi **Total Qty**; `{pcs}` variable ab printed invoice count se match karta hai (purane custom templates ko nahi badla).
 - **Inventory/physical-piece calculation `DB.orderPieces()`, saved orders, product settings, cloud storage aur B2B challan untouched.** Kisi historical order ko edit nahi kiya.
 - Test: `tinvoiceqty.js` actual `openInvoice()` render + PDF doc text; sample 35 physical vs 19 printed quantity, both copies. `tpieces.js` updated to distinguish invoice quantity from inventory physical pieces; print/PDF suites passed.
+
+---
+
+## 27. Client clarification: invoice par pehle wala physical PIECES count (`?v=20261125.10`, sw v74)
+
+Client ne §26 ke baad clarify kiya: **“paile ki tharaan kr du”** — 2pc Suit ki ek booking quantity = **2 pieces**, Kurta Shalwar = **2 pieces**, 3pc Suit = **3 pieces**. Is liye §26 ka invoice-only `TOTAL QTY = sum(qty)` change **reverse** kiya. Customer copy, office copy, PDF aur default WhatsApp message phir **PIECES = sum(qty × pieces-per-unit)** dikhate hain. INV-226 screenshot ka 35 physical pieces is mapping ke mutabiq wapas aata hai (line-item 8+8+1+2 ko 19 units samajhna alag hisaab tha). Per-line Qty aur rate bilkul nahi badle.
+
+`DB.orderPieces()` aur inventory, product definitions, stored orders, cloud schema untouched. Regression: `tinvoiceqty.js` actual invoice HTML/PDF dono copies, sample 2pc/3pc mapping; `tpieces.js`, `tpdf.js`, `tprintpages.js`, `twapdf.js`, `twhatsapppdf.js` pass.
