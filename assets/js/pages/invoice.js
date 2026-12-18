@@ -6,9 +6,10 @@ function openInvoice(orderId, autoPrint) {
   const cashier = DB.get('users', o.cashierId) || { name:'-' };
   const s = DB.settings();
   const invoiceNo = DB.invoiceLabel(o);
-  /* Invoice par TOTAL QTY = item rows ki qty ka jama (physical-piece multiplier nahi).
-     Inventory ke DB.orderPieces() ko nahi chherna. */
-  const totalPcs = (o.items || []).reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
+  /* PIECES = qty × pcs per unit: 2pc Suit / Kurta Shalwar = 2, 3pc Suit = 3. */
+  const totalPcs = (typeof DB.orderPieces === 'function')
+    ? DB.orderPieces(o)
+    : (o.items || []).reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
   /* Packaging labels — thermal printer par emoji dabba ban jata hai, is liye TEXT ONLY.
      Client: "Hanger, Fold ya Mix wagera show ho" — bara aur saaf. */
   const delTypeMap = {
@@ -308,11 +309,11 @@ function buildCustomerSlip(o, c, cashier, s, invoiceNo, totalPcs, delTypeInfo) {
         <div class="nw inv-big-no" style="font-size:${invoiceNoSize}px;font-weight:900;line-height:1.05;letter-spacing:1px;white-space:nowrap;">${invoiceNo}</div>
       </div>
 
-      <!-- TOTAL QTY + PACKAGING — dono bare aur saaf -->
+      <!-- PIECES + PACKAGING — dono bare aur saaf -->
       <div style="display:flex;gap:8px;margin-bottom:8px;">
         ${showQtyCircle ? `
           <div style="flex:1;border:3px solid #000;border-radius:10px;padding:2px 0 4px;text-align:center;background:#fff;">
-            <div style="font-size:${Math.max(8, fontSize-3)}px;font-weight:900;letter-spacing:1px;">TOTAL QTY</div>
+            <div style="font-size:${Math.max(8, fontSize-3)}px;font-weight:900;letter-spacing:1px;">PIECES</div>
             <div style="font-size:${piecesSize}px;font-weight:900;line-height:1.05;">${totalPcs}</div>
           </div>
         ` : ''}
@@ -424,7 +425,7 @@ function buildOfficeSlip(o, c, cashier, s, invoiceNo, totalPcs, delTypeInfo) {
       </div>
       <div style="display:flex;gap:8px;margin-bottom:8px;text-align:center;">
         <div style="flex:1;border:2px solid #000;border-radius:8px;padding:3px 0 5px;">
-          <div style="font-size:${Math.max(8, fontSize-3)}px;font-weight:900;">TOTAL QTY</div>
+          <div style="font-size:${Math.max(8, fontSize-3)}px;font-weight:900;">PIECES</div>
           <div style="font-size:${Math.round(fontSize * 1.9)}px;font-weight:900;line-height:1.05;">${totalPcs}</div>
         </div>
         <div style="flex:1.2;border:2px solid #000;border-radius:8px;padding:3px 2px 5px;">
@@ -493,7 +494,7 @@ function sendWhatsAppInvoice(o, c, s, invoiceNo, totalPcs, delTypeInfo) {
   const template = s.whatsappTemplate || `Hello {name}, thank you for your order at {shop}!
 
 Invoice: {invoice}
-Total Qty: {pcs}
+Total Pcs: {pcs}
 Amount: {total}{charge_line}
 Paid: {paid}
 Due: {due}
