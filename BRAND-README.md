@@ -1911,3 +1911,13 @@ Client screenshot **INV-226**: Kurta 8 + Shalwar/Pajama 8 + Shirt 1 + Dress Pant
 Client ne §26 ke baad clarify kiya: **“paile ki tharaan kr du”** — 2pc Suit ki ek booking quantity = **2 pieces**, Kurta Shalwar = **2 pieces**, 3pc Suit = **3 pieces**. Is liye §26 ka invoice-only `TOTAL QTY = sum(qty)` change **reverse** kiya. Customer copy, office copy, PDF aur default WhatsApp message phir **PIECES = sum(qty × pieces-per-unit)** dikhate hain. INV-226 screenshot ka 35 physical pieces is mapping ke mutabiq wapas aata hai (line-item 8+8+1+2 ko 19 units samajhna alag hisaab tha). Per-line Qty aur rate bilkul nahi badle.
 
 `DB.orderPieces()` aur inventory, product definitions, stored orders, cloud schema untouched. Regression: `tinvoiceqty.js` actual invoice HTML/PDF dono copies, sample 2pc/3pc mapping; `tpieces.js`, `tpdf.js`, `tprintpages.js`, `twapdf.js`, `twhatsapppdf.js` pass.
+
+---
+
+## 28. WhatsApp greeting / repeated print / thermal customer ledger (`?v=20261125.11`, sw v75)
+
+1. **WhatsApp:** "WhatsApp Status Templates > Pending" aur invoice WhatsApp ka message do alag settings se aata tha: status editor `whatsappStatusTemplates.pending` save karta tha, invoice WhatsApp purana `whatsappTemplate` ("Hello") uthata tha. Invoice WhatsApp ab saved Pending template **first** leta hai, fallback purana invoice template; PDF quick-send bhi Pending text se banta hai. Existing saved settings/custom templates ko migrate/overwrite nahi kiya. Status template ke placeholders normal invoice WhatsApp aur PDF quick-send mein replace hote hain.
+2. **Invoice print:** `doPrint()` same waqt multiple requests ko ignore karta hai, dono buttons temporary disable; error/timeout par unlock. Thermal logo ke wait max 900ms, fetched image inline wait max 1200ms — timeout ke baad original image URL fallback rehta hai. Is se repeated queued dialogs kam hote hain; actual printer/Chrome dialog latency alag machine par verify karna zaroori hai.
+3. **Payment Ledger:** customer "Full Ledger" modal mein **Print Ledger (Thermal)** button. Dedicated one-column receipt: shop, customer, phone, dates, invoice-wise bill/paid/running balance, billed/paid/outstanding total. 58/80mm existing printer setting via `printElement({docSheet:true})`. On-screen wide table unchanged; saved orders/payments/DB schema untouched.
+
+Tests: `tclient3.js` (saved greeting priority, triple-click one print job, thermal ledger receipt & outstanding), `twaflow`, `twacloud`, `twhatsapppdf`, `tprintpages`, `tfitoffice`, `tinvoiceqty`, `tpdf` pass. Thermal printer ka physical test pending.
