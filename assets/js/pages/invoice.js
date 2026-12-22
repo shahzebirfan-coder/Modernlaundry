@@ -91,10 +91,19 @@ function drawInvoiceQRs(root, data, s) {
   });
 }
 
-function doPrint(includeOffice) {
+let _invoicePrintBusy = false;
+async function doPrint(includeOffice) {
+  /* One click = one print job. Slow browser dialog must not queue 3–5 copies. */
+  if (_invoicePrintBusy) { if (typeof toast === 'function') toast('Print pehle se tayyar ho raha hai — dobara click na karein', 'warning'); return; }
+  _invoicePrintBusy = true;
+  const buttons = ['printCustomerOnly', 'printBoth'].map(id => document.getElementById(id)).filter(Boolean);
+  buttons.forEach(b => { b.disabled = true; });
+  const unlock = () => { _invoicePrintBusy = false; buttons.forEach(b => { b.disabled = false; }); };
+  const safety = setTimeout(unlock, 20000);
+  try {
   // Find the print area in current modal
   const printArea = document.getElementById('printArea');
-  if (!printArea) { alert('Print content not ready'); return; }
+  if (!printArea) { alert('Print content not ready'); clearTimeout(safety); unlock(); return; }
 
   // Build temporary element with only what we want to print
   const wrap = document.createElement('div');
@@ -112,10 +121,13 @@ function doPrint(includeOffice) {
 
   // Use universal printElement helper
   if (typeof printElement === 'function') {
-    printElement(wrap, { title: 'Invoice Print' });
+    await printElement(wrap, { title: 'Invoice Print' });
   } else {
     alert('Print helper not loaded. Refresh page.');
   }
+  } catch (e) { if (typeof toast === 'function') toast('Print tayyar nahi ho saka — dobara koshish karein', 'error'); }
+  finally { clearTimeout(safety); /* dialog open hone ke baad bhi double-click na ho */
+    setTimeout(unlock, 2500); }
 }
 
 /* ============================================================
@@ -491,7 +503,7 @@ function sendWhatsAppInvoice(o, c, s, invoiceNo, totalPcs, delTypeInfo) {
     .join('\n');
 
   const _dc = Math.max(0, Math.round(+(o.deliveryCharge != null ? o.deliveryCharge : o.deliveryFee) || 0));
-  const template = s.whatsappTemplate || `Hello {name}, thank you for your order at {shop}!
+  const template = (s.whatsappStatusTemplates && s.whatsappStatusTemplates.pending) || s.whatsappTemplate || `Hello {name}, thank you for your order at {shop}!
 
 Invoice: {invoice}
 Total Pcs: {pcs}

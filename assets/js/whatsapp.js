@@ -372,9 +372,16 @@ function openWhatsAppPicker(orderId) {
       quickPdf.disabled = true; quickPdf.textContent = '⏳ PDF ban rahi hai…';
       setStep(8, '⏳ Shuru…');
       const s = DB.settings();
-      const txt = `Hello ${c.name || 'Customer'}, yeh aap ka invoice ${invoiceNo} hai — ${s.shopName}.
-
-Aap ka invoice PDF attach hai. Shukriya!`;
+      /* PDF quick-send par bhi saved Pending greeting use karein; koi hardcoded Hello nahi. */
+      const chosen = (s.whatsappStatusTemplates && s.whatsappStatusTemplates.pending)
+        || (WA_STATUS_TEMPLATES.pending && WA_STATUS_TEMPLATES.pending.template)
+        || 'Assalam O Alaikum {name}, your invoice is {invoice}.';
+      const fields = { '{name}': c.name || 'Customer', '{shop}': s.shopName || '',
+        '{invoice}': invoiceNo, '{pcs}': totalPcs, '{total}': fmtMoney(o.total),
+        '{paid}': fmtMoney(o.paid), '{due}': fmtMoney(o.due),
+        '{delivery}': o.deliveryDate || 'TBD', '{phone}': s.phone || '', '{address}': s.address || '' };
+      let txt = chosen;
+      Object.entries(fields).forEach(([k,v]) => { txt = txt.split(k).join(String(v)); });
       let res = 'error';
       try { res = await window.MDC_PDF.sendInvoicePdfOnWhatsApp(o, txt, { onStep: setStep }); }
       catch (e) { toast('PDF bhejne me masla: ' + (e.message || e), 'error', 8000); }

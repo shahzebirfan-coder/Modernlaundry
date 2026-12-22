@@ -310,7 +310,7 @@ async function printElement(elementOrSelector, options) {
   // The processed 1-bit bitmap is built asynchronously; if it is not cached yet
   // the receipt would print the raw colour logo (grey, oversized, washed out).
   if (options.awaitThermal !== false && typeof THERMAL !== 'undefined') {
-    try { await THERMAL.prepare(); } catch (e) {}
+    try { await Promise.race([THERMAL.prepare(), new Promise(resolve => setTimeout(resolve, 900))]); } catch (e) {}
   }
 
   // Refresh every thermal logo in the clone with the freshly processed bitmap.
@@ -351,7 +351,7 @@ async function printElement(elementOrSelector, options) {
         .catch(() => { /* leave URL as-is */ })
     );
   });
-  await Promise.all(imagePromises);
+  await Promise.race([Promise.all(imagePromises), new Promise(resolve => setTimeout(resolve, 1200))]);
 
   /* === Doc sheet ya invoice? ===
      Invoice = items/qty/amount + terms + cut line wali slip (dono copies).

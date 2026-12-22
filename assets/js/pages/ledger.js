@@ -168,7 +168,7 @@ function openCustomerLedger(custId) {
         </div>
       </div>
       <div style="display:flex;gap:8px;">
-        ${totalDue > 0 ? `<button class="btn btn-warning" id="btnConsolidated" style="padding:6px 12px;font-size:13px;font-weight:bold;">🧾 Print Consolidated Bill</button>` : ''}
+        <button class="btn btn-primary" type="button" onclick="printCustomerLedgerThermal('${custId}')" style="padding:6px 12px;font-size:13px;font-weight:bold;">🖨️ Print Ledger (Thermal)</button>
         ${c.isB2B ? `<button class="btn btn-primary" id="btnGenB2B" style="padding:6px 12px;font-size:13px;font-weight:bold;">📄 Generate Monthly Statement</button>` : ''}
       </div>
     </div>
@@ -379,3 +379,40 @@ function exportLedgerCSV() {
   downloadFile(`mr-laundry-ledger-${isoDay()}.csv`, csv, 'text/csv');
   toast('Ledger exported','success');
 }
+
+/* Customer ledger — 58/80mm thermal slip; no wide 8-column screen table. */
+function printCustomerLedgerThermal(custId) {
+  const c = DB.get('customers', custId);
+  if (!c) { toast('Customer not found', 'error'); return; }
+  const orders = DB.all('orders').filter(o => o.customerId === custId)
+    .sort((a,b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const s = DB.settings();
+  const money = v => fmtMoney(+v || 0);
+  const safe = v => escapeHtml(String(v == null ? '' : v));
+  let balance = 0, billed = 0, paid = 0;
+  const lines = orders.map(o => {
+    const debit = +o.total || 0, credit = +o.paid || 0;
+    billed += debit; paid += credit; balance += debit - credit;
+    return `<div style="border-bottom:1px dashed #000;padding:5px 0;break-inside:avoid;page-break-inside:avoid;">
+      <div style="display:flex;justify-content:space-between;font-weight:bold;"><span>${safe(DB.invoiceLabel(o))}</span><span>${safe(fmtDateShort(o.createdAt))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Bill ${safe(money(debit))}</span><span>Paid ${safe(money(credit))}</span></div>
+      <div style="text-align:right;font-weight:bold;">Balance ${safe(money(balance))}</div>
+    </div>`;
+  }).join('') || '<div style="padding:8px 0;">No invoices yet.</div>';
+  const slip = document.createElement('div');
+  slip.className = 'doc-sheet ledger-thermal';
+  slip.innerHTML = `<div style="font-family:Arial,sans-serif;color:#000;background:#fff;padding:3mm 2mm;font-size:11px;line-height:1.35;max-width:100%;">
+    <div style="text-align:center;font-weight:900;font-size:15px;">${safe(s.shopName || 'Customer Ledger')}</div>
+    <div style="text-align:center;border-bottom:2px solid #000;padding:3px 0;font-weight:bold;">CUSTOMER LEDGER</div>
+    <div style="padding:5px 0;"><b>${safe(c.name)}</b><br>${safe(c.phone || '')}<br>Printed: ${safe(new Date().toLocaleString('en-GB'))}</div>
+    <div style="border-top:1px solid #000;">${lines}</div>
+    <div style="padding:7px 0;border-top:2px solid #000;font-weight:bold;">
+      <div style="display:flex;justify-content:space-between;"><span>Total Billed</span><span>${safe(money(billed))}</span></div>
+      <div style="display:flex;justify-content:space-between;"><span>Total Paid</span><span>${safe(money(paid))}</span></div>
+      <div style="display:flex;justify-content:space-between;font-size:14px;border-top:1px dashed #000;padding-top:4px;"><span>OUTSTANDING</span><span>${safe(money(balance))}</span></div>
+    </div><div style="text-align:center;font-size:9px;border-top:1px dashed #000;padding-top:5px;">${orders.length} invoice(s) • End of ledger</div>
+  </div>`;
+  if (typeof printElement === 'function') printElement(slip, { title: 'Customer Ledger', docSheet: true, awaitThermal: false });
+  else toast('Print helper not ready — refresh page', 'error');
+}
+window.printCustomerLedgerThermal = printCustomerLedgerThermal;
